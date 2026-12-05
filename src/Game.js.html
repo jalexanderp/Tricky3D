@@ -526,5 +526,278 @@
         return appState.game;
       }
     };
+
+    // =========================================================================
+    // ETAPA 3: BANCO DE PRUEBAS VISUAL PARA Cube3D.js.html (SIN MOTOR GAS AÚN)
+    // =========================================================================
+    const tab3dBtn = document.getElementById('tab-3d-btn');
+    const tab2dBtn = document.getElementById('tab-2d-btn');
+    const stage3Panel = document.getElementById('stage3-panel');
+    const stage2Wrapper = document.getElementById('stage2-wrapper');
+
+    const cubeContainer = document.getElementById('cube-canvas-container');
+    const cubeFrontBadge = document.getElementById('cube-front-badge');
+    const cubeAnimBadge = document.getElementById('cube-anim-badge');
+    const cubeLastEvent = document.getElementById('cube-last-event');
+    const labAutoRotateToggle = document.getElementById('lab-autorotate-toggle');
+    const labTurnInfo = document.getElementById('lab-turn-info');
+    const labWinABtn = document.getElementById('lab-win-a-btn');
+    const labWinBBtn = document.getElementById('lab-win-b-btn');
+    const labDrawBtn = document.getElementById('lab-draw-btn');
+    const labResetViewBtn = document.getElementById('lab-reset-view-btn');
+    const labResetCubeBtn = document.getElementById('lab-reset-cube-btn');
+    const faceRotButtons = document.querySelectorAll('.face-rot-btn');
+
+    let labCube = null;
+    let labState = createEmptyLabState();
+
+    function createEmptyLabState() {
+      const faces = {};
+      const faceStatus = {};
+      const faceWinners = {};
+      for (let i = 0; i < FACES.length; i++) {
+        faces[FACES[i]] = Array(9).fill(null);
+        faceStatus[FACES[i]] = 'AVAILABLE';
+        faceWinners[FACES[i]] = null;
+      }
+      return {
+        faces: faces,
+        faceStatus: faceStatus,
+        faceWinners: faceWinners,
+        winningLines: {},
+        lastMove: null,
+        history: [],
+        nextSymbol: 'X'
+      };
+    }
+
+    function updateLabTurnInfo() {
+      const cls = labState.nextSymbol === 'X' ? 'sym-x' : 'sym-o';
+      labTurnInfo.innerHTML =
+        'Siguiente símbolo de prueba: <strong class="' +
+        cls +
+        '">' +
+        labState.nextSymbol +
+        '</strong> · Jugadas de prueba: ' +
+        labState.history.length;
+    }
+
+    function setLabEventMessage(text, variant) {
+      cubeLastEvent.textContent = text;
+      cubeLastEvent.className = 'message-banner';
+      if (variant === 'error') {
+        cubeLastEvent.classList.add('is-error');
+      } else if (variant === 'success') {
+        cubeLastEvent.classList.add('is-success');
+      }
+    }
+
+    function setLabButtonsDisabled(disabled) {
+      for (let i = 0; i < faceRotButtons.length; i++) {
+        faceRotButtons[i].disabled = disabled;
+      }
+      labWinABtn.disabled = disabled;
+      labWinBBtn.disabled = disabled;
+      labDrawBtn.disabled = disabled;
+      labResetViewBtn.disabled = disabled;
+      labResetCubeBtn.disabled = disabled;
+    }
+
+    function handleLabCellSelect(faceId, cellIndex) {
+      if (!labCube || labCube.isAnimating()) {
+        return;
+      }
+
+      if (labState.faceStatus[faceId] !== 'AVAILABLE') {
+        setLabEventMessage(
+          'Celda detectada: ' + faceId + ' [' + cellIndex + '] — Cara bloqueada (' + labState.faceStatus[faceId] + ').',
+          'error'
+        );
+        return;
+      }
+
+      if (labState.faces[faceId][cellIndex] !== null) {
+        setLabEventMessage(
+          'Celda detectada: ' + faceId + ' [' + cellIndex + '] — Ya ocupada por ' + labState.faces[faceId][cellIndex] + '.',
+          'error'
+        );
+        return;
+      }
+
+      const symbol = labState.nextSymbol;
+      labState.faces[faceId][cellIndex] = symbol;
+      const move = { face: faceId, cell: cellIndex, symbol: symbol };
+      labState.history.push(move);
+      labState.lastMove = move;
+      labState.nextSymbol = symbol === 'X' ? 'O' : 'X';
+
+      labCube.renderState(labState);
+      updateLabTurnInfo();
+
+      // Probar la regla acordada de rotación automática: jugada #1 sin rotación, #2+ penúltima jugada
+      if (labAutoRotateToggle.checked) {
+        if (labState.history.length < 2) {
+          setLabEventMessage(
+            'Jugada #1 registrada: ' + symbol + ' en ' + faceId + ' [posición ' + cellIndex + ']. Sin rotación automática en el primer turno.',
+            'success'
+          );
+        } else {
+          const targetFace = labState.history[labState.history.length - 2].face;
+          setLabEventMessage(
+            'Registrado ' + symbol + ' en ' + faceId + ' [' + cellIndex + ']. Rotando automáticamente a penúltima cara: ' + targetFace + '...',
+            'info'
+          );
+          labCube.rotateCubeToFace(targetFace, function (info) {
+            const detail = info.rotated
+              ? 'Rotación completada hacia ' + info.faceId + '. Siguiente turno habilitado.'
+              : 'La cara ' + info.faceId + ' ya estaba al frente (sin animación innecesaria). Siguiente turno habilitado.';
+            setLabEventMessage(
+              'Último clic: ' + symbol + ' en ' + faceId + ' [' + cellIndex + ']. ' + detail,
+              'success'
+            );
+          });
+        }
+      } else {
+        setLabEventMessage(
+          'Registrado ' + symbol + ' en ' + faceId + ' [posición ' + cellIndex + '].',
+          'success'
+        );
+      }
+    }
+
+    function initStage3Cube() {
+      if (labCube || !window.RubikCube3D) {
+        return;
+      }
+
+      try {
+        labCube = window.RubikCube3D.create(cubeContainer, {
+          onCellSelect: handleLabCellSelect,
+          onFrontFaceChange: function (frontFace) {
+            cubeFrontBadge.textContent = 'Al frente: ' + frontFace;
+          },
+          onAnimationStateChange: function (animating) {
+            cubeAnimBadge.textContent = animating ? 'Estado: Rotando (bloqueado)' : 'Estado: Libre';
+            cubeAnimBadge.classList.toggle('is-animating', animating);
+            setLabButtonsDisabled(animating);
+          }
+        });
+
+        labCube.renderState(labState);
+        updateLabTurnInfo();
+      } catch (err) {
+        cubeContainer.innerHTML =
+          '<div class="cube-loading">Error al inicializar Three.js: ' + err.message + '</div>';
+      }
+    }
+
+    // Botones de rotación directa hacia las 6 caras
+    for (let i = 0; i < faceRotButtons.length; i++) {
+      faceRotButtons[i].addEventListener('click', function () {
+        if (!labCube || labCube.isAnimating()) {
+          return;
+        }
+        const target = this.dataset.face;
+        setLabEventMessage('Ejecutando rotateCubeToFace("' + target + '")...', 'info');
+        labCube.rotateCubeToFace(target, function (info) {
+          setLabEventMessage(
+            info.rotated
+              ? 'Cubo orientado al frente hacia ' + info.faceId + '.'
+              : 'La cara ' + info.faceId + ' ya se encontraba orientada al frente.',
+            'success'
+          );
+        });
+      });
+    }
+
+    // Simulación visual de caras conquistadas o empatadas (solo prueba visual de Etapa 3)
+    labWinABtn.addEventListener('click', function () {
+      if (!labCube || labCube.isAnimating()) {
+        return;
+      }
+      const f = labCube.getFrontFace();
+      labState.faces[f][0] = 'X';
+      labState.faces[f][4] = 'X';
+      labState.faces[f][8] = 'X';
+      labState.faceStatus[f] = 'WON';
+      labState.faceWinners[f] = 'A';
+      labState.winningLines[f] = [0, 4, 8];
+      labCube.renderState(labState);
+      setLabEventMessage('Vista previa: cara ' + f + ' marcada como conquistada por X (bloqueada).', 'success');
+    });
+
+    labWinBBtn.addEventListener('click', function () {
+      if (!labCube || labCube.isAnimating()) {
+        return;
+      }
+      const f = labCube.getFrontFace();
+      labState.faces[f][2] = 'O';
+      labState.faces[f][4] = 'O';
+      labState.faces[f][6] = 'O';
+      labState.faceStatus[f] = 'WON';
+      labState.faceWinners[f] = 'B';
+      labState.winningLines[f] = [2, 4, 6];
+      labCube.renderState(labState);
+      setLabEventMessage('Vista previa: cara ' + f + ' marcada como conquistada por O (bloqueada).', 'success');
+    });
+
+    labDrawBtn.addEventListener('click', function () {
+      if (!labCube || labCube.isAnimating()) {
+        return;
+      }
+      const f = labCube.getFrontFace();
+      labState.faces[f] = ['X', 'O', 'X', 'X', 'O', 'O', 'O', 'X', 'X'];
+      labState.faceStatus[f] = 'DRAW';
+      labState.faceWinners[f] = null;
+      labState.winningLines[f] = null;
+      labCube.renderState(labState);
+      setLabEventMessage('Vista previa: cara ' + f + ' marcada como empatada y bloqueada.', 'info');
+    });
+
+    labResetViewBtn.addEventListener('click', function () {
+      if (!labCube || labCube.isAnimating()) {
+        return;
+      }
+      labCube.resetView();
+      setLabEventMessage('Ángulo inicial 3D restaurado.', 'info');
+    });
+
+    labResetCubeBtn.addEventListener('click', function () {
+      if (!labCube || labCube.isAnimating()) {
+        return;
+      }
+      labState = createEmptyLabState();
+      labCube.renderState(labState);
+      labCube.resetView();
+      updateLabTurnInfo();
+      setLabEventMessage('Cubo reiniciado con color base uniforme en las 6 caras.', 'info');
+    });
+
+    // Cambio entre pestaña 3D (Etapa 3) y pestaña 2D (Etapa 2)
+    function switchView(mode) {
+      const show3D = mode === '3d';
+      tab3dBtn.classList.toggle('is-active', show3D);
+      tab2dBtn.classList.toggle('is-active', !show3D);
+      stage3Panel.classList.toggle('hidden', !show3D);
+      stage2Wrapper.classList.toggle('hidden', show3D);
+
+      if (show3D && labCube) {
+        labCube.resize();
+      }
+    }
+
+    tab3dBtn.addEventListener('click', function () {
+      switchView('3d');
+    });
+    tab2dBtn.addEventListener('click', function () {
+      switchView('2d');
+    });
+
+    // Inicializar Cube3D en cuanto el módulo ES termine de cargar Three.js
+    if (window.RubikCube3D) {
+      initStage3Cube();
+    } else {
+      window.addEventListener('rubik-cube3d-ready', initStage3Cube, { once: true });
+    }
   })();
 </script>

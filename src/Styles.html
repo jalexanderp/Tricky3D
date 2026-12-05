@@ -526,6 +526,199 @@
     padding-bottom: 12px;
   }
 
+  /* Selector de vistas (Etapa 3 / Etapa 2) */
+  .mode-tabs {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .tab-btn {
+    padding: 8px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--border-subtle);
+    background: #ffffff;
+    color: var(--text-muted);
+    font-size: 0.88rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+
+  .tab-btn.is-active {
+    background: #1f2937;
+    border-color: #1f2937;
+    color: #ffffff;
+  }
+
+  /* Layout del banco de pruebas 3D (Etapa 3) */
+  .stage3-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 310px;
+    gap: 16px;
+    align-items: start;
+  }
+
+  .cube-stage-card {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .cube-stage-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .cube-stage-header h2 {
+    margin: 0 0 4px;
+    font-size: 1.08rem;
+  }
+
+  .helper-text.compact {
+    margin: 0;
+    font-size: 0.86rem;
+  }
+
+  .cube-telemetry {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .telemetry-pill {
+    font-size: 0.78rem;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: #f1f5f9;
+    border: 1px solid var(--border-subtle);
+    color: #334155;
+  }
+
+  .telemetry-pill.is-animating {
+    background: #fef3c7;
+    border-color: #f59e0b;
+    color: #92400e;
+  }
+
+  .cube-canvas-container {
+    width: 100%;
+    height: 460px;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid var(--border-subtle);
+    background: #eef1f5;
+    position: relative;
+    touch-action: none;
+    user-select: none;
+  }
+
+  .cube-loading {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    font-size: 0.92rem;
+    font-weight: 600;
+  }
+
+  .cube-controls-card {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .cube-controls-card h3 {
+    margin: 0;
+    font-size: 1rem;
+  }
+
+  .control-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid #eceff4;
+  }
+
+  .control-block:first-of-type {
+    padding-top: 0;
+    border-top: none;
+  }
+
+  .control-label {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--text-muted);
+  }
+
+  .face-btn-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  .face-btn-grid .btn {
+    padding: 8px 6px;
+    font-size: 0.8rem;
+  }
+
+  .state-btn-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .state-btn-stack .btn {
+    width: 100%;
+    padding: 8px 12px;
+    font-size: 0.85rem;
+  }
+
+  .checkbox-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 0.84rem;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .checkbox-row input {
+    margin-top: 2px;
+  }
+
+  .lab-note {
+    font-size: 0.82rem;
+    color: var(--text-muted);
+  }
+
+  .lab-disclaimer {
+    margin: 0;
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+
+  @media (max-width: 860px) {
+    .stage3-layout {
+      grid-template-columns: 1fr;
+    }
+
+    .cube-canvas-container {
+      height: 360px;
+    }
+  }
+
   @media (max-width: 680px) {
     body {
       padding: 10px;

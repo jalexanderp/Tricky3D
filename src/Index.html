@@ -11,118 +11,213 @@
       <header class="app-header">
         <div class="app-title-group">
           <h1>Rubik Tic-Tac-Toe 3D</h1>
-          <span class="stage-badge">Etapa 2 · Vista 2D provisional</span>
+          <span class="stage-badge">Etapa 3 · Cubo 3D (Three.js)</span>
         </div>
         <div id="connection-status" class="status-pill" aria-live="polite">Listo</div>
       </header>
 
-      <!-- Pantalla de registro de jugadores -->
-      <section id="setup-panel" class="card setup-card">
-        <h2>Nueva partida</h2>
-        <p class="helper-text">
-          Ingresa el pseudónimo de ambos jugadores antes de comenzar. Cada uno podrá elegir libremente cualquiera de las 6 caras en su turno.
-        </p>
+      <!-- Selector de vista temporal (Etapa 3 vs Etapa 2) antes de la integración total en Etapa 4 -->
+      <nav class="mode-tabs" aria-label="Vistas de prueba">
+        <button id="tab-3d-btn" type="button" class="tab-btn is-active">
+          Cubo 3D (Etapa 3 · Banco de pruebas)
+        </button>
+        <button id="tab-2d-btn" type="button" class="tab-btn">
+          Partida 2D (Etapa 2 · Motor GAS)
+        </button>
+      </nav>
 
-        <form id="setup-form" novalidate>
-          <div class="form-grid">
-            <div class="field-group">
-              <label for="player-a-input">Player A <span class="sym-x">(X)</span></label>
-              <input
-                id="player-a-input"
-                type="text"
-                maxlength="24"
-                placeholder="Ej. Ana"
-                autocomplete="off"
-                required
-              />
+      <!-- =================================================================== -->
+      <!-- VISTA ETAPA 3: BANCO DE PRUEBAS DEL CUBO 3D (THREE.JS)              -->
+      <!-- =================================================================== -->
+      <section id="stage3-panel" class="stage3-layout">
+        <div class="card cube-stage-card">
+          <div class="cube-stage-header">
+            <div>
+              <h2>Cubo tridimensional interactivo (54 posiciones)</h2>
+              <p class="helper-text compact">
+                Arrastra con el mouse o dedo para rotar libremente. Haz clic/toque sobre cualquier celda para identificar su cara e índice (0–8) y colocar X / O.
+              </p>
             </div>
-
-            <div class="field-group">
-              <label for="player-b-input">Player B <span class="sym-o">(O)</span></label>
-              <input
-                id="player-b-input"
-                type="text"
-                maxlength="24"
-                placeholder="Ej. Bruno"
-                autocomplete="off"
-                required
-              />
+            <div class="cube-telemetry">
+              <span id="cube-front-badge" class="telemetry-pill">Al frente: FRONT</span>
+              <span id="cube-anim-badge" class="telemetry-pill">Estado: Libre</span>
             </div>
           </div>
 
-          <div id="setup-error" class="inline-error hidden" role="alert"></div>
-
-          <div class="form-actions">
-            <button id="start-game-btn" type="submit" class="btn btn-primary">
-              Iniciar partida
-            </button>
+          <div id="cube-canvas-container" class="cube-canvas-container">
+            <div class="cube-loading">Cargando motor 3D (Three.js)...</div>
           </div>
-        </form>
+
+          <div id="cube-last-event" class="message-banner">
+            Toca una celda del cubo o usa los controles para probar las 6 orientaciones y estados visuales.
+          </div>
+        </div>
+
+        <aside class="card cube-controls-card">
+          <h3>Pruebas de Etapa 3</h3>
+
+          <div class="control-block">
+            <div class="control-label">Rotación automática — <code>rotateCubeToFace()</code></div>
+            <div class="face-btn-grid">
+              <button type="button" class="btn btn-secondary face-rot-btn" data-face="FRONT">FRONT</button>
+              <button type="button" class="btn btn-secondary face-rot-btn" data-face="BACK">BACK</button>
+              <button type="button" class="btn btn-secondary face-rot-btn" data-face="TOP">TOP</button>
+              <button type="button" class="btn btn-secondary face-rot-btn" data-face="BOTTOM">BOTTOM</button>
+              <button type="button" class="btn btn-secondary face-rot-btn" data-face="LEFT">LEFT</button>
+              <button type="button" class="btn btn-secondary face-rot-btn" data-face="RIGHT">RIGHT</button>
+            </div>
+          </div>
+
+          <div class="control-block">
+            <label class="checkbox-row">
+              <input id="lab-autorotate-toggle" type="checkbox" checked />
+              <span>Activar rotación automática tras clic (regla penúltima jugada)</span>
+            </label>
+            <div id="lab-turn-info" class="lab-note">
+              Siguiente símbolo de prueba: <strong class="sym-x">X</strong> · Jugadas de prueba: 0
+            </div>
+          </div>
+
+          <div class="control-block">
+            <div class="control-label">Estados visuales en la cara frontal actual</div>
+            <div class="state-btn-stack">
+              <button id="lab-win-a-btn" type="button" class="btn btn-secondary">
+                Simular cara conquistada por X
+              </button>
+              <button id="lab-win-b-btn" type="button" class="btn btn-secondary">
+                Simular cara conquistada por O
+              </button>
+              <button id="lab-draw-btn" type="button" class="btn btn-secondary">
+                Simular cara empatada (bloqueada)
+              </button>
+            </div>
+          </div>
+
+          <div class="control-block">
+            <div class="state-btn-stack">
+              <button id="lab-reset-view-btn" type="button" class="btn btn-secondary">
+                Restaurar ángulo inicial
+              </button>
+              <button id="lab-reset-cube-btn" type="button" class="btn btn-primary">
+                Limpiar cubo (color uniforme)
+              </button>
+            </div>
+          </div>
+
+          <p class="lab-disclaimer">
+            Este banco de pruebas valida la geometría, raycasting, X/O, color uniforme y rotaciones de <strong>Cube3D.js.html</strong>. En la <strong>Etapa 4</strong> se conectará directamente al motor lógico real de Apps Script.
+          </p>
+        </aside>
       </section>
 
-      <!-- Zona principal de juego -->
-      <main id="game-panel" class="hidden">
-        <!-- Marcador y turno activo -->
-        <section class="card hud-card" aria-label="Estado de la partida">
-          <div id="player-a-card" class="player-card player-a">
-            <div class="player-meta">
-              <span class="player-symbol sym-x">X</span>
-              <span id="player-a-name" class="player-name">Player A</span>
-            </div>
-            <div class="player-score">
-              <span id="player-a-score" class="score-value">0</span>
-              <span class="score-label">caras</span>
-            </div>
-          </div>
+      <!-- =================================================================== -->
+      <!-- VISTA ETAPA 2: PARTIDA 2D CONECTADA AL MOTOR REAL (CONSERVADA)      -->
+      <!-- =================================================================== -->
+      <div id="stage2-wrapper" class="hidden">
+        <!-- Pantalla de registro de jugadores -->
+        <section id="setup-panel" class="card setup-card">
+          <h2>Nueva partida (Motor real GAS — Vista 2D)</h2>
+          <p class="helper-text">
+            Ingresa el pseudónimo de ambos jugadores antes de comenzar. Cada uno podrá elegir libremente cualquiera de las 6 caras en su turno.
+          </p>
 
-          <div class="turn-center">
-            <div class="turn-label">Turno actual</div>
-            <div id="current-turn-display" class="turn-value">—</div>
-            <div id="move-meta-display" class="turn-sub">Jugadas: 0</div>
-          </div>
+          <form id="setup-form" novalidate>
+            <div class="form-grid">
+              <div class="field-group">
+                <label for="player-a-input">Player A <span class="sym-x">(X)</span></label>
+                <input
+                  id="player-a-input"
+                  type="text"
+                  maxlength="24"
+                  placeholder="Ej. Ana"
+                  autocomplete="off"
+                  required
+                />
+              </div>
 
-          <div id="player-b-card" class="player-card player-b">
-            <div class="player-meta">
-              <span class="player-symbol sym-o">O</span>
-              <span id="player-b-name" class="player-name">Player B</span>
+              <div class="field-group">
+                <label for="player-b-input">Player B <span class="sym-o">(O)</span></label>
+                <input
+                  id="player-b-input"
+                  type="text"
+                  maxlength="24"
+                  placeholder="Ej. Bruno"
+                  autocomplete="off"
+                  required
+                />
+              </div>
             </div>
-            <div class="player-score">
-              <span id="player-b-score" class="score-value">0</span>
-              <span class="score-label">caras</span>
+
+            <div id="setup-error" class="inline-error hidden" role="alert"></div>
+
+            <div class="form-actions">
+              <button id="start-game-btn" type="submit" class="btn btn-primary">
+                Iniciar partida
+              </button>
             </div>
-          </div>
+          </form>
         </section>
 
-        <!-- Resultado final -->
-        <section id="gameover-banner" class="card gameover-banner hidden" role="status" aria-live="assertive">
-          <h2 id="gameover-title">Partida finalizada</h2>
-          <p id="gameover-detail"></p>
-          <div class="gameover-actions">
-            <button id="gameover-reset-btn" type="button" class="btn btn-primary">Jugar de nuevo</button>
-            <button id="gameover-new-players-btn" type="button" class="btn btn-secondary">Cambiar jugadores</button>
-          </div>
-        </section>
+        <!-- Zona principal de juego 2D -->
+        <main id="game-panel" class="hidden">
+          <section class="card hud-card" aria-label="Estado de la partida">
+            <div id="player-a-card" class="player-card player-a">
+              <div class="player-meta">
+                <span class="player-symbol sym-x">X</span>
+                <span id="player-a-name" class="player-name">Player A</span>
+              </div>
+              <div class="player-score">
+                <span id="player-a-score" class="score-value">0</span>
+                <span class="score-label">caras</span>
+              </div>
+            </div>
 
-        <!-- Mensajes de validación y eventos -->
-        <div id="message-banner" class="message-banner hidden" role="status" aria-live="polite"></div>
+            <div class="turn-center">
+              <div class="turn-label">Turno actual</div>
+              <div id="current-turn-display" class="turn-value">—</div>
+              <div id="move-meta-display" class="turn-sub">Jugadas: 0</div>
+            </div>
 
-        <!-- Contenedor provisional de los 6 tableros 3x3 -->
-        <section class="card boards-section">
-          <div class="boards-header">
-            <h2>Las 6 caras del cubo (54 posiciones)</h2>
-            <div id="auto-rotate-indicator" class="rotate-pill hidden"></div>
-          </div>
-          <div id="boards-grid" class="boards-grid"></div>
-        </section>
+            <div id="player-b-card" class="player-card player-b">
+              <div class="player-meta">
+                <span class="player-symbol sym-o">O</span>
+                <span id="player-b-name" class="player-name">Player B</span>
+              </div>
+              <div class="player-score">
+                <span id="player-b-score" class="score-value">0</span>
+                <span class="score-label">caras</span>
+              </div>
+            </div>
+          </section>
 
-        <!-- Controles inferiores -->
-        <section class="controls-bar">
-          <button id="reset-game-btn" type="button" class="btn btn-secondary">Reiniciar partida</button>
-          <button id="change-players-btn" type="button" class="btn btn-ghost">Cambiar jugadores</button>
-        </section>
-      </main>
+          <section id="gameover-banner" class="card gameover-banner hidden" role="status" aria-live="assertive">
+            <h2 id="gameover-title">Partida finalizada</h2>
+            <p id="gameover-detail"></p>
+            <div class="gameover-actions">
+              <button id="gameover-reset-btn" type="button" class="btn btn-primary">Jugar de nuevo</button>
+              <button id="gameover-new-players-btn" type="button" class="btn btn-secondary">Cambiar jugadores</button>
+            </div>
+          </section>
+
+          <div id="message-banner" class="message-banner hidden" role="status" aria-live="polite"></div>
+
+          <section class="card boards-section">
+            <div class="boards-header">
+              <h2>Las 6 caras del cubo (54 posiciones)</h2>
+              <div id="auto-rotate-indicator" class="rotate-pill hidden"></div>
+            </div>
+            <div id="boards-grid" class="boards-grid"></div>
+          </section>
+
+          <section class="controls-bar">
+            <button id="reset-game-btn" type="button" class="btn btn-secondary">Reiniciar partida</button>
+            <button id="change-players-btn" type="button" class="btn btn-ghost">Cambiar jugadores</button>
+          </section>
+        </main>
+      </div>
     </div>
 
+    <?!= include('Cube3D.js'); ?>
     <?!= include('Game.js'); ?>
   </body>
 </html>
