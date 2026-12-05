@@ -1,0 +1,11 @@
+# Credentials and local secrets
+.clasprc.json
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Node / Editor artifacts
+node_modules/
+*.log
+.vscode/
