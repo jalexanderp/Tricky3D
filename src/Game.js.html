@@ -1,0 +1,530 @@
+<script>
+  /**
+   * Game.js.html
+   * Controlador cliente de Rubik Tic-Tac-Toe 3D (Etapa 2: interfaz 2D provisional).
+   *
+   * - Fuente única de verdad: siempre renderiza el estado recibido desde Google Apps Script.
+   * - Comunicación exclusiva vía google.script.run.
+   * - Separa GameController de Board2DRenderer para facilitar la integración con Cube3D en Etapas 3-4.
+   */
+  (function () {
+    'use strict';
+
+    const FACES = ['FRONT', 'BACK', 'TOP', 'BOTTOM', 'LEFT', 'RIGHT'];
+
+    const UI_STATES = {
+      SETUP: 'SETUP',
+      IDLE: 'IDLE',
+      SUBMITTING: 'SUBMITTING',
+      GAME_OVER: 'GAME_OVER'
+    };
+
+    const appState = {
+      uiState: UI_STATES.SETUP,
+      game: null,
+      autoRotateTargetFace: null
+    };
+
+    // Referencias DOM
+    const dom = {
+      connectionStatus: document.getElementById('connection-status'),
+      setupPanel: document.getElementById('setup-panel'),
+      setupForm: document.getElementById('setup-form'),
+      playerAInput: document.getElementById('player-a-input'),
+      playerBInput: document.getElementById('player-b-input'),
+      setupError: document.getElementById('setup-error'),
+      startGameBtn: document.getElementById('start-game-btn'),
+
+      gamePanel: document.getElementById('game-panel'),
+      playerACard: document.getElementById('player-a-card'),
+      playerBCard: document.getElementById('player-b-card'),
+      playerAName: document.getElementById('player-a-name'),
+      playerBName: document.getElementById('player-b-name'),
+      playerAScore: document.getElementById('player-a-score'),
+      playerBScore: document.getElementById('player-b-score'),
+      currentTurnDisplay: document.getElementById('current-turn-display'),
+      moveMetaDisplay: document.getElementById('move-meta-display'),
+
+      gameoverBanner: document.getElementById('gameover-banner'),
+      gameoverTitle: document.getElementById('gameover-title'),
+      gameoverDetail: document.getElementById('gameover-detail'),
+      gameoverResetBtn: document.getElementById('gameover-reset-btn'),
+      gameoverNewPlayersBtn: document.getElementById('gameover-new-players-btn'),
+
+      messageBanner: document.getElementById('message-banner'),
+      autoRotateIndicator: document.getElementById('auto-rotate-indicator'),
+      boardsGrid: document.getElementById('boards-grid'),
+
+      resetGameBtn: document.getElementById('reset-game-btn'),
+      changePlayersBtn: document.getElementById('change-players-btn')
+    };
+
+    /**
+     * Invoca una función expuesta en Google Apps Script retornando una Promise.
+     * @param {string} methodName
+     * @param {...any} args
+     * @returns {Promise<Object>}
+     */
+    function callBackend(methodName) {
+      const args = Array.prototype.slice.call(arguments, 1);
+
+      return new Promise(function (resolve, reject) {
+        if (
+          typeof google === 'undefined' ||
+          !google.script ||
+          !google.script.run
+        ) {
+          reject(new Error('No se detectó el entorno google.script.run de Google Apps Script.'));
+          return;
+        }
+
+        const runner = google.script.run
+          .withSuccessHandler(function (response) {
+            resolve(response);
+          })
+          .withFailureHandler(function (error) {
+            const msg = error && error.message ? error.message : String(error);
+            reject(new Error('Error de comunicación con el servidor: ' + msg));
+          });
+
+        if (typeof runner[methodName] !== 'function') {
+          reject(new Error('Operación de servidor no disponible: ' + methodName));
+          return;
+        }
+
+        runner[methodName].apply(runner, args);
+      });
+    }
+
+    /**
+     * Actualiza el estado de interacción de la interfaz y bloquea controles mientras se envía al backend.
+     * @param {string} nextUiState
+     * @param {string} [statusLabel]
+     */
+    function setUiState(nextUiState, statusLabel) {
+      appState.uiState = nextUiState;
+      const isBusy = nextUiState === UI_STATES.SUBMITTING;
+
+      dom.connectionStatus.textContent = statusLabel || (isBusy ? 'Procesando...' : 'Listo');
+      dom.connectionStatus.classList.toggle('is-busy', isBusy);
+
+      dom.startGameBtn.disabled = isBusy;
+      dom.resetGameBtn.disabled = isBusy;
+      dom.changePlayersBtn.disabled = isBusy;
+      dom.gameoverResetBtn.disabled = isBusy;
+      dom.gameoverNewPlayersBtn.disabled = isBusy;
+      dom.boardsGrid.classList.toggle('is-submitting', isBusy);
+    }
+
+    function showSetupError(message) {
+      if (!message) {
+        dom.setupError.textContent = '';
+        dom.setupError.classList.add('hidden');
+        return;
+      }
+      dom.setupError.textContent = message;
+      dom.setupError.classList.remove('hidden');
+    }
+
+    function showMessage(message, variant) {
+      if (!message) {
+        dom.messageBanner.textContent = '';
+        dom.messageBanner.className = 'message-banner hidden';
+        return;
+      }
+      dom.messageBanner.textContent = message;
+      dom.messageBanner.className = 'message-banner';
+      if (variant === 'error') {
+        dom.messageBanner.classList.add('is-error');
+      } else if (variant === 'success') {
+        dom.messageBanner.classList.add('is-success');
+      }
+    }
+
+    /**
+     * Renderiza el marcador, turno actual, banner de fin de partida y el indicador de rotación automática.
+     * @param {Object} game
+     */
+    function renderHud(game) {
+      const playerA = game.players.A;
+      const playerB = game.players.B;
+
+      dom.playerAName.textContent = playerA.name;
+      dom.playerBName.textContent = playerB.name;
+      dom.playerAScore.textContent = String(playerA.score);
+      dom.playerBScore.textContent = String(playerB.score);
+
+      const isFinished = game.status === 'FINISHED';
+      dom.playerACard.classList.toggle('is-active', !isFinished && game.currentPlayer === 'A');
+      dom.playerBCard.classList.toggle('is-active', !isFinished && game.currentPlayer === 'B');
+
+      if (isFinished) {
+        dom.currentTurnDisplay.textContent = 'Partida terminada';
+      } else {
+        const active = game.players[game.currentPlayer];
+        dom.currentTurnDisplay.textContent = active.name + ' (' + active.symbol + ')';
+      }
+
+      dom.moveMetaDisplay.textContent = 'Jugadas: ' + game.history.length;
+
+      // Indicador informativo de la regla especial de rotación automática (para validar antes del 3D)
+      if (!isFinished && appState.autoRotateTargetFace) {
+        dom.autoRotateIndicator.textContent =
+          'Rotación automática (3D) → cara al frente: ' + appState.autoRotateTargetFace;
+        dom.autoRotateIndicator.classList.remove('hidden');
+      } else if (!isFinished && game.history.length === 1) {
+        dom.autoRotateIndicator.textContent =
+          'Jugada #1: el cubo permanece en la vista actual (sin rotación automática)';
+        dom.autoRotateIndicator.classList.remove('hidden');
+      } else {
+        dom.autoRotateIndicator.classList.add('hidden');
+      }
+
+      // Resultado final
+      if (isFinished) {
+        dom.gameoverBanner.classList.remove('hidden');
+        if (game.winner === 'DRAW') {
+          dom.gameoverTitle.textContent = '¡Empate final!';
+        } else {
+          const winnerPlayer = game.players[game.winner];
+          dom.gameoverTitle.textContent =
+            '¡Ganó ' + winnerPlayer.name + ' (' + winnerPlayer.symbol + ')!';
+        }
+
+        const reasonText =
+          game.gameOverReason === 'MATHEMATICAL_VICTORY'
+            ? 'Victoria matemática anticipada (ventaja inalcanzable).'
+            : 'Las 6 caras del cubo han sido resueltas.';
+        dom.gameoverDetail.textContent =
+          reasonText +
+          ' Marcador final: ' +
+          playerA.name +
+          ' ' +
+          playerA.score +
+          ' - ' +
+          playerB.score +
+          ' ' +
+          playerB.name +
+          '.';
+      } else {
+        dom.gameoverBanner.classList.add('hidden');
+      }
+    }
+
+    /**
+     * Renderizador provisional 2D de las 6 caras del cubo (3x3 cada una).
+     * Se sustituirá por Cube3D en las Etapas 3 y 4 manteniendo intacto el controlador.
+     * @param {Object} game
+     */
+    function renderBoards2D(game) {
+      dom.boardsGrid.innerHTML = '';
+
+      const isGameOver = game.status === 'FINISHED';
+      const lastMove = game.lastMove;
+
+      for (let f = 0; f < FACES.length; f++) {
+        const faceId = FACES[f];
+        const board = game.faces[faceId];
+        const status = game.faceStatus[faceId];
+        const winnerId = game.faceWinners[faceId];
+        const isLocked = status !== 'AVAILABLE';
+
+        const faceCard = document.createElement('article');
+        faceCard.className = 'face-card';
+
+        if (status === 'WON' && winnerId === 'A') {
+          faceCard.classList.add('is-won-a');
+        } else if (status === 'WON' && winnerId === 'B') {
+          faceCard.classList.add('is-won-b');
+        } else if (status === 'DRAW') {
+          faceCard.classList.add('is-draw');
+        }
+
+        if (!isGameOver && appState.autoRotateTargetFace === faceId) {
+          faceCard.classList.add('is-front-target');
+        }
+
+        const header = document.createElement('div');
+        header.className = 'face-header';
+
+        const title = document.createElement('span');
+        title.className = 'face-name';
+        title.textContent = faceId;
+
+        const badge = document.createElement('span');
+        badge.className = 'face-status-badge';
+        if (status === 'WON' && winnerId) {
+          const w = game.players[winnerId];
+          badge.textContent = 'Ganada: ' + w.name + ' (' + w.symbol + ')';
+        } else if (status === 'DRAW') {
+          badge.textContent = 'Empate · Bloqueada';
+        } else if (!isGameOver && appState.autoRotateTargetFace === faceId) {
+          badge.textContent = 'Al frente (penúltima)';
+        } else {
+          badge.textContent = 'Disponible';
+        }
+
+        header.appendChild(title);
+        header.appendChild(badge);
+
+        const boardEl = document.createElement('div');
+        boardEl.className = 'face-board';
+        boardEl.setAttribute('role', 'grid');
+        boardEl.setAttribute('aria-label', 'Tablero de la cara ' + faceId);
+
+        for (let cellIdx = 0; cellIdx < 9; cellIdx++) {
+          const value = board[cellIdx];
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'cell-btn';
+          btn.dataset.face = faceId;
+          btn.dataset.cell = String(cellIdx);
+          btn.setAttribute(
+            'aria-label',
+            'Cara ' + faceId + ', posición ' + cellIdx + (value ? ', ocupada por ' + value : ', vacía')
+          );
+
+          if (value === 'X') {
+            btn.textContent = 'X';
+            btn.classList.add('sym-x', 'is-occupied');
+          } else if (value === 'O') {
+            btn.textContent = 'O';
+            btn.classList.add('sym-o', 'is-occupied');
+          }
+
+          if (isLocked || isGameOver) {
+            btn.classList.add('is-locked');
+          }
+
+          if (lastMove && lastMove.face === faceId && lastMove.cell === cellIdx) {
+            btn.classList.add('is-last-move');
+          }
+
+          if (isGameOver) {
+            btn.disabled = true;
+          }
+
+          boardEl.appendChild(btn);
+        }
+
+        faceCard.appendChild(header);
+        faceCard.appendChild(boardEl);
+        dom.boardsGrid.appendChild(faceCard);
+      }
+    }
+
+    /**
+     * Sincroniza toda la vista a partir del estado lógico recibido del servidor.
+     * @param {Object} game
+     */
+    function renderAll(game) {
+      appState.game = game;
+      dom.setupPanel.classList.add('hidden');
+      dom.gamePanel.classList.remove('hidden');
+
+      renderHud(game);
+      renderBoards2D(game);
+
+      if (game.status === 'FINISHED') {
+        setUiState(UI_STATES.GAME_OVER, 'Partida finalizada');
+      } else {
+        setUiState(UI_STATES.IDLE, 'Listo');
+      }
+    }
+
+    /**
+     * Inicia una nueva partida solicitándola al backend real.
+     */
+    async function handleStartGame(event) {
+      event.preventDefault();
+      if (appState.uiState === UI_STATES.SUBMITTING) {
+        return;
+      }
+
+      const nameA = dom.playerAInput.value.trim();
+      const nameB = dom.playerBInput.value.trim();
+
+      if (!nameA || !nameB) {
+        showSetupError('Debes ingresar el pseudónimo de ambos jugadores.');
+        return;
+      }
+
+      showSetupError('');
+      showMessage('', 'info');
+      setUiState(UI_STATES.SUBMITTING, 'Creando partida...');
+
+      try {
+        const res = await callBackend('apiCreateGame', nameA, nameB);
+        if (!res || !res.ok) {
+          setUiState(UI_STATES.SETUP, 'Listo');
+          showSetupError(res && res.error ? res.error : 'No fue posible iniciar la partida.');
+          return;
+        }
+
+        appState.autoRotateTargetFace = null;
+        renderAll(res.state);
+        showMessage(
+          'Partida iniciada. Turno de ' + res.state.players.A.name + ' (X). Elige cualquier cara.',
+          'info'
+        );
+      } catch (err) {
+        setUiState(UI_STATES.SETUP, 'Error');
+        showSetupError(err.message);
+      }
+    }
+
+    /**
+     * Envía una jugada al motor real en Google Apps Script.
+     * @param {string} faceId
+     * @param {number} cellIndex
+     */
+    async function handleCellClick(faceId, cellIndex) {
+      if (appState.uiState !== UI_STATES.IDLE || !appState.game) {
+        return;
+      }
+
+      const game = appState.game;
+      const currentPlayer = game.currentPlayer;
+
+      setUiState(UI_STATES.SUBMITTING, 'Validando jugada...');
+
+      try {
+        const res = await callBackend('apiMakeMove', game.id, currentPlayer, faceId, cellIndex);
+        if (!res) {
+          setUiState(UI_STATES.IDLE, 'Error');
+          showMessage('Respuesta vacía del servidor.', 'error');
+          return;
+        }
+
+        if (!res.ok) {
+          setUiState(UI_STATES.IDLE, 'Listo');
+          showMessage(res.error || 'Movimiento inválido.', 'error');
+          return;
+        }
+
+        const move = res.moveResult;
+        appState.autoRotateTargetFace = move ? move.autoRotateToFace : null;
+        renderAll(res.state);
+
+        if (move && move.gameOver) {
+          showMessage('La partida ha finalizado.', 'success');
+        } else if (move && move.faceOutcome === 'WON') {
+          const winnerName = res.state.players[move.faceWinner].name;
+          showMessage(
+            '¡' + winnerName + ' conquistó la cara ' + move.face + ' (+1 punto)!',
+            'success'
+          );
+        } else if (move && move.faceOutcome === 'DRAW') {
+          showMessage(
+            'La cara ' + move.face + ' terminó en empate y quedó bloqueada (0 puntos).',
+            'info'
+          );
+        } else {
+          const nextPlayer = res.state.players[res.state.currentPlayer];
+          showMessage(
+            'Jugada registrada en ' +
+              move.face +
+              ' (posición ' +
+              move.cell +
+              '). Turno de ' +
+              nextPlayer.name +
+              ' (' +
+              nextPlayer.symbol +
+              ').',
+            'info'
+          );
+        }
+      } catch (err) {
+        setUiState(UI_STATES.IDLE, 'Error');
+        showMessage(err.message, 'error');
+      }
+    }
+
+    /**
+     * Reinicia la partida actual manteniendo los nombres de los jugadores.
+     */
+    async function handleResetGame() {
+      if (appState.uiState === UI_STATES.SUBMITTING || !appState.game) {
+        return;
+      }
+
+      const gameId = appState.game.id;
+      const nameA = appState.game.players.A.name;
+      const nameB = appState.game.players.B.name;
+
+      setUiState(UI_STATES.SUBMITTING, 'Reiniciando...');
+
+      try {
+        const res = await callBackend('apiResetGame', gameId, nameA, nameB);
+        if (!res || !res.ok) {
+          setUiState(
+            appState.game.status === 'FINISHED' ? UI_STATES.GAME_OVER : UI_STATES.IDLE,
+            'Error'
+          );
+          showMessage(res && res.error ? res.error : 'No fue posible reiniciar la partida.', 'error');
+          return;
+        }
+
+        appState.autoRotateTargetFace = null;
+        renderAll(res.state);
+        showMessage(
+          'Partida reiniciada. Turno de ' + res.state.players.A.name + ' (X).',
+          'info'
+        );
+      } catch (err) {
+        setUiState(
+          appState.game.status === 'FINISHED' ? UI_STATES.GAME_OVER : UI_STATES.IDLE,
+          'Error'
+        );
+        showMessage(err.message, 'error');
+      }
+    }
+
+    /**
+     * Vuelve a la pantalla de registro para iniciar con nuevos nombres.
+     */
+    function handleChangePlayers() {
+      if (appState.uiState === UI_STATES.SUBMITTING) {
+        return;
+      }
+
+      if (appState.game) {
+        dom.playerAInput.value = appState.game.players.A.name;
+        dom.playerBInput.value = appState.game.players.B.name;
+      }
+
+      appState.game = null;
+      appState.autoRotateTargetFace = null;
+      dom.gamePanel.classList.add('hidden');
+      dom.setupPanel.classList.remove('hidden');
+      showMessage('', 'info');
+      showSetupError('');
+      setUiState(UI_STATES.SETUP, 'Listo');
+      dom.playerAInput.focus();
+    }
+
+    // Delegación de eventos en la cuadrícula de los 6 tableros
+    dom.boardsGrid.addEventListener('click', function (event) {
+      const btn = event.target.closest('.cell-btn');
+      if (!btn) {
+        return;
+      }
+      const faceId = btn.dataset.face;
+      const cellIndex = parseInt(btn.dataset.cell, 10);
+      handleCellClick(faceId, cellIndex);
+    });
+
+    dom.setupForm.addEventListener('submit', handleStartGame);
+    dom.resetGameBtn.addEventListener('click', handleResetGame);
+    dom.gameoverResetBtn.addEventListener('click', handleResetGame);
+    dom.changePlayersBtn.addEventListener('click', handleChangePlayers);
+    dom.gameoverNewPlayersBtn.addEventListener('click', handleChangePlayers);
+
+    // Exponer namespace controlado para futuras etapas (Cube3D en Etapas 3-4)
+    window.RubikTTT = {
+      getState: function () {
+        return appState.game;
+      }
+    };
+  })();
+</script>

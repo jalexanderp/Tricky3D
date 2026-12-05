@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <base target="_top" />
+    <title>Rubik Tic-Tac-Toe 3D</title>
+    <?!= include('Styles'); ?>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="app-header">
+        <div class="app-title-group">
+          <h1>Rubik Tic-Tac-Toe 3D</h1>
+          <span class="stage-badge">Etapa 2 · Vista 2D provisional</span>
+        </div>
+        <div id="connection-status" class="status-pill" aria-live="polite">Listo</div>
+      </header>
+
+      <!-- Pantalla de registro de jugadores -->
+      <section id="setup-panel" class="card setup-card">
+        <h2>Nueva partida</h2>
+        <p class="helper-text">
+          Ingresa el pseudónimo de ambos jugadores antes de comenzar. Cada uno podrá elegir libremente cualquiera de las 6 caras en su turno.
+        </p>
+
+        <form id="setup-form" novalidate>
+          <div class="form-grid">
+            <div class="field-group">
+              <label for="player-a-input">Player A <span class="sym-x">(X)</span></label>
+              <input
+                id="player-a-input"
+                type="text"
+                maxlength="24"
+                placeholder="Ej. Ana"
+                autocomplete="off"
+                required
+              />
+            </div>
+
+            <div class="field-group">
+              <label for="player-b-input">Player B <span class="sym-o">(O)</span></label>
+              <input
+                id="player-b-input"
+                type="text"
+                maxlength="24"
+                placeholder="Ej. Bruno"
+                autocomplete="off"
+                required
+              />
+            </div>
+          </div>
+
+          <div id="setup-error" class="inline-error hidden" role="alert"></div>
+
+          <div class="form-actions">
+            <button id="start-game-btn" type="submit" class="btn btn-primary">
+              Iniciar partida
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Zona principal de juego -->
+      <main id="game-panel" class="hidden">
+        <!-- Marcador y turno activo -->
+        <section class="card hud-card" aria-label="Estado de la partida">
+          <div id="player-a-card" class="player-card player-a">
+            <div class="player-meta">
+              <span class="player-symbol sym-x">X</span>
+              <span id="player-a-name" class="player-name">Player A</span>
+            </div>
+            <div class="player-score">
+              <span id="player-a-score" class="score-value">0</span>
+              <span class="score-label">caras</span>
+            </div>
+          </div>
+
+          <div class="turn-center">
+            <div class="turn-label">Turno actual</div>
+            <div id="current-turn-display" class="turn-value">—</div>
+            <div id="move-meta-display" class="turn-sub">Jugadas: 0</div>
+          </div>
+
+          <div id="player-b-card" class="player-card player-b">
+            <div class="player-meta">
+              <span class="player-symbol sym-o">O</span>
+              <span id="player-b-name" class="player-name">Player B</span>
+            </div>
+            <div class="player-score">
+              <span id="player-b-score" class="score-value">0</span>
+              <span class="score-label">caras</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Resultado final -->
+        <section id="gameover-banner" class="card gameover-banner hidden" role="status" aria-live="assertive">
+          <h2 id="gameover-title">Partida finalizada</h2>
+          <p id="gameover-detail"></p>
+          <div class="gameover-actions">
+            <button id="gameover-reset-btn" type="button" class="btn btn-primary">Jugar de nuevo</button>
+            <button id="gameover-new-players-btn" type="button" class="btn btn-secondary">Cambiar jugadores</button>
+          </div>
+        </section>
+
+        <!-- Mensajes de validación y eventos -->
+        <div id="message-banner" class="message-banner hidden" role="status" aria-live="polite"></div>
+
+        <!-- Contenedor provisional de los 6 tableros 3x3 -->
+        <section class="card boards-section">
+          <div class="boards-header">
+            <h2>Las 6 caras del cubo (54 posiciones)</h2>
+            <div id="auto-rotate-indicator" class="rotate-pill hidden"></div>
+          </div>
+          <div id="boards-grid" class="boards-grid"></div>
+        </section>
+
+        <!-- Controles inferiores -->
+        <section class="controls-bar">
+          <button id="reset-game-btn" type="button" class="btn btn-secondary">Reiniciar partida</button>
+          <button id="change-players-btn" type="button" class="btn btn-ghost">Cambiar jugadores</button>
+        </section>
+      </main>
+    </div>
+
+    <?!= include('Game.js'); ?>
+  </body>
+</html>
