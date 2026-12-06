@@ -169,6 +169,9 @@ const GameEngine = (function () {
       faceWinners: createFaceMap(function () {
         return null;
       }),
+      faceWinningLines: createFaceMap(function () {
+        return null;
+      }),
       faceStatus: createFaceMap(function () {
         return FACE_STATUS.AVAILABLE;
       }),
@@ -506,6 +509,7 @@ const GameEngine = (function () {
       winningLine = getWinningLine(board);
       nextState.faceStatus[faceId] = FACE_STATUS.WON;
       nextState.faceWinners[faceId] = playerId;
+      nextState.faceWinningLines[faceId] = winningLine;
       updateScore(nextState);
     } else if (checkFaceDraw(board)) {
       faceOutcome = FACE_STATUS.DRAW;

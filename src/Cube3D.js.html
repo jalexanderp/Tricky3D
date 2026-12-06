@@ -379,8 +379,7 @@
         return;
       }
 
-      const lastMove = state.lastMove || null;
-      const winningLinesMap = state.winningLines || {};
+      const winningLinesMap = state.faceWinningLines || state.winningLines || {};
 
       for (let f = 0; f < FACES.length; f++) {
         const faceId = FACES[f];
@@ -412,7 +411,7 @@
           setTileSymbol(cellEntry, sym);
           cellEntry.tileMesh.userData.isLocked = isLocked;
 
-          // Determinar color de la celda respetando uniformidad inicial en caras disponibles
+          // Color uniforme en todas las caras disponibles (no revela la última celda jugada)
           let tileHex = COLORS.TILE_BASE;
           if (status === 'WON' && winnerId === 'A') {
             tileHex =
@@ -426,8 +425,6 @@
                 : COLORS.TILE_WON_B;
           } else if (status === 'DRAW') {
             tileHex = COLORS.TILE_DRAW;
-          } else if (lastMove && lastMove.face === faceId && lastMove.cell === i) {
-            tileHex = COLORS.TILE_LAST_MOVE;
           }
 
           applyTileColor(cellEntry, tileHex);
@@ -517,8 +514,15 @@
       if (typeof opts.allowCellSelection === 'boolean') {
         allowCellSelection = opts.allowCellSelection;
       }
+      if (!allowManualRotation) {
+        activePointerId = null;
+        hasDragged = false;
+      }
       if (!allowCellSelection) {
         clearHover();
+      }
+      if (!isAnimating) {
+        canvas.style.cursor = allowManualRotation ? 'grab' : 'wait';
       }
     }
 

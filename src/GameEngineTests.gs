@@ -216,6 +216,7 @@ function runAllStage1Tests() {
     assertEqual(seq.lastResult.moveResult.faceWinner, 'A', 'Ganador de FRONT es A');
     assertEqual(s.faceStatus.FRONT, 'WON', 'FRONT en estado WON');
     assertEqual(s.faceWinners.FRONT, 'A', 'faceWinners.FRONT = A');
+    assertEqual(JSON.stringify(s.faceWinningLines.FRONT), '[0,4,8]', 'faceWinningLines.FRONT = [0,4,8]');
     assertEqual(s.players.A.score, 1, 'Score A = 1');
     assertEqual(s.players.B.score, 0, 'Score B = 0');
 
