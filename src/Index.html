@@ -11,57 +11,237 @@
       <header class="app-header">
         <div class="app-title-group">
           <h1>Rubik Tic-Tac-Toe 3D</h1>
-          <span class="stage-badge">v1.0 · Integración 3D</span>
+          <span id="mode-badge" class="stage-badge">Tricky3D</span>
         </div>
         <div id="connection-status" class="status-pill" aria-live="polite">Listo</div>
       </header>
 
-      <!-- Pantalla de registro de jugadores -->
-      <section id="setup-panel" class="card setup-card">
-        <h2>Nueva partida</h2>
-        <p class="helper-text">
-          Ingresa el pseudónimo de ambos participantes. En cada turno podrás rotar el cubo y jugar libremente en cualquiera de las seis caras disponibles.
+      <!-- =================================================================== -->
+      <!-- PANTALLA DE CARGA INICIAL (CUANDO LLEGAN PARÁMETROS URL)            -->
+      <!-- =================================================================== -->
+      <section id="mp-loading-panel" class="card center-card hidden">
+        <h2 id="mp-loading-title">Conectando sesión...</h2>
+        <p id="mp-loading-detail" class="helper-text">
+          Verificando tu estado en la hoja de partidas de Google Sheets.
         </p>
-
-        <form id="setup-form" novalidate>
-          <div class="form-grid">
-            <div class="field-group">
-              <label for="player-a-input">Player A <span class="sym-x">(X)</span></label>
-              <input
-                id="player-a-input"
-                type="text"
-                maxlength="24"
-                placeholder="Ej. Ana"
-                autocomplete="off"
-                required
-              />
-            </div>
-
-            <div class="field-group">
-              <label for="player-b-input">Player B <span class="sym-o">(O)</span></label>
-              <input
-                id="player-b-input"
-                type="text"
-                maxlength="24"
-                placeholder="Ej. Bruno"
-                autocomplete="off"
-                required
-              />
-            </div>
-          </div>
-
-          <div id="setup-error" class="inline-error hidden" role="alert"></div>
-
-          <div class="form-actions">
-            <button id="start-game-btn" type="submit" class="btn btn-primary">
-              Iniciar partida
-            </button>
-          </div>
-        </form>
       </section>
 
-      <!-- Zona principal de juego 3D -->
+      <!-- =================================================================== -->
+      <!-- LOBBY MULTIPLAYER (SOLO CON PARÁMETROS URL O ACCESO ONLINE)         -->
+      <!-- =================================================================== -->
+      <section id="mp-lobby-panel" class="card lobby-card hidden">
+        <div class="lobby-user-bar">
+          <div>
+            <h2>¿Cómo deseas jugar?</h2>
+            <p class="helper-text compact">
+              Jugador identificado: <strong id="mp-user-alias">—</strong>
+              (<span id="mp-user-email">—</span>)
+            </p>
+          </div>
+          <span class="stage-badge">Multiplayer Online</span>
+        </div>
+
+        <div id="mp-lobby-error" class="inline-error hidden" role="alert"></div>
+
+        <!-- Elección de modo: Contra otro jugador vs Contra la máquina -->
+        <div class="mode-choice-grid">
+          <button id="mp-choose-pvp-btn" type="button" class="mode-choice-card is-selected">
+            <span class="mode-choice-title">Competir contra otro jugador</span>
+            <span class="mode-choice-desc">
+              Elige una partida en espera o crea una nueva sala para que otro jugador se una.
+            </span>
+          </button>
+
+          <button id="mp-choose-ai-btn" type="button" class="mode-choice-card is-disabled" disabled>
+            <span class="mode-choice-title">
+              Jugar contra la máquina
+              <span class="soon-badge">Próximamente · V2</span>
+            </span>
+            <span class="mode-choice-desc">
+              Modo de un jugador contra inteligencia artificial (reservado para la Versión 2).
+            </span>
+          </button>
+        </div>
+
+        <!-- Selector de partidas en espera (múltiples partidas simultáneas) -->
+        <div id="mp-rooms-section" class="rooms-section">
+          <div class="rooms-header">
+            <div>
+              <h3>Partidas esperando contrincante</h3>
+              <p class="helper-text compact">
+                Selecciona contra quién deseas jugar o crea tu propia sala de espera.
+              </p>
+            </div>
+            <div class="rooms-header-actions">
+              <span id="mp-lobby-countdown" class="telemetry-pill">Actualiza en 10 s</span>
+              <button id="mp-refresh-rooms-btn" type="button" class="btn btn-secondary btn-sm">
+                Actualizar
+              </button>
+            </div>
+          </div>
+
+          <div id="mp-waiting-list" class="waiting-list"></div>
+
+          <div class="lobby-footer-actions">
+            <button id="mp-create-room-btn" type="button" class="btn btn-primary">
+              Crear nueva partida y esperar contrincante
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- =================================================================== -->
+      <!-- SALA DE ESPERA DEL JUGADOR A (TIMER CADA 10 SEGUNDOS)               -->
+      <!-- =================================================================== -->
+      <section id="mp-waiting-panel" class="card center-card hidden">
+        <span class="stage-badge">Jugador A (X) · En espera</span>
+        <h2>Esperando contrincante...</h2>
+        <p class="helper-text">
+          Tu partida ya aparece disponible en el selector para que el Jugador B elija jugar contigo.
+        </p>
+
+        <div class="waiting-room-meta">
+          <div class="meta-box">
+            <span class="meta-label">ID del Juego</span>
+            <strong id="mp-waiting-game-id" class="meta-value">—</strong>
+          </div>
+          <div class="meta-box">
+            <span class="meta-label">Jugador A</span>
+            <strong id="mp-waiting-player-a" class="meta-value">—</strong>
+          </div>
+          <div class="meta-box">
+            <span class="meta-label">Próxima revisión</span>
+            <strong id="mp-waiting-countdown" class="meta-value">10 s</strong>
+          </div>
+        </div>
+
+        <div id="mp-waiting-error" class="inline-error hidden" role="alert"></div>
+
+        <div class="waiting-actions">
+          <button id="mp-check-now-btn" type="button" class="btn btn-secondary">
+            Revisar ahora
+          </button>
+          <button id="mp-cancel-wait-btn" type="button" class="btn btn-ghost">
+            Cancelar espera
+          </button>
+        </div>
+      </section>
+
+      <!-- =================================================================== -->
+      <!-- PANTALLA SIN PARÁMETROS URL (MODO LOCAL 1 DISPOSITIVO + ACCESO MP)  -->
+      <!-- =================================================================== -->
+      <section id="setup-panel" class="card setup-card hidden">
+        <div class="entry-tabs" role="tablist" aria-label="Modo de entrada">
+          <button id="entry-local-tab" type="button" class="tab-btn is-active">
+            Local (1 dispositivo)
+          </button>
+          <button id="entry-mp-tab" type="button" class="tab-btn">
+            Online (2 dispositivos)
+          </button>
+        </div>
+
+        <!-- Formulario Modo Local (v1.0 conservado) -->
+        <div id="local-setup-section">
+          <h2>Nueva partida local</h2>
+          <p class="helper-text">
+            Dos participantes en el mismo dispositivo. Ingresa ambos pseudónimos para comenzar.
+          </p>
+
+          <form id="setup-form" novalidate>
+            <div class="form-grid">
+              <div class="field-group">
+                <label for="player-a-input">Player A <span class="sym-x">(X)</span></label>
+                <input
+                  id="player-a-input"
+                  type="text"
+                  maxlength="24"
+                  placeholder="Ej. Ana"
+                  autocomplete="off"
+                  required
+                />
+              </div>
+
+              <div class="field-group">
+                <label for="player-b-input">Player B <span class="sym-o">(O)</span></label>
+                <input
+                  id="player-b-input"
+                  type="text"
+                  maxlength="24"
+                  placeholder="Ej. Bruno"
+                  autocomplete="off"
+                  required
+                />
+              </div>
+            </div>
+
+            <div id="setup-error" class="inline-error hidden" role="alert"></div>
+
+            <div class="form-actions">
+              <button id="start-game-btn" type="submit" class="btn btn-primary">
+                Iniciar partida local
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Acceso manual al Lobby Multiplayer (útil para probar sin la otra app) -->
+        <div id="mp-manual-section" class="hidden">
+          <h2>Entrar al Lobby Online</h2>
+          <p class="helper-text">
+            Normalmente estos datos llegan automáticamente por URL (<code>?email=...&amp;alias=...</code>) desde la app de login. También puedes ingresarlos aquí para probar en dos dispositivos.
+          </p>
+
+          <form id="mp-manual-form" novalidate>
+            <div class="form-grid">
+              <div class="field-group">
+                <label for="mp-email-input">Correo electrónico</label>
+                <input
+                  id="mp-email-input"
+                  type="email"
+                  maxlength="80"
+                  placeholder="Ej. ana@gmail.com"
+                  autocomplete="email"
+                  required
+                />
+              </div>
+
+              <div class="field-group">
+                <label for="mp-alias-input">Alias / Nombre corto</label>
+                <input
+                  id="mp-alias-input"
+                  type="text"
+                  maxlength="24"
+                  placeholder="Ej. Ana"
+                  autocomplete="off"
+                  required
+                />
+              </div>
+            </div>
+
+            <div id="mp-manual-error" class="inline-error hidden" role="alert"></div>
+
+            <div class="form-actions">
+              <button id="mp-manual-enter-btn" type="submit" class="btn btn-primary">
+                Entrar al lobby online
+              </button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- =================================================================== -->
+      <!-- ZONA PRINCIPAL DE JUEGO 3D (COMPARTIDA PARA LOCAL Y MULTIPLAYER)    -->
+      <!-- =================================================================== -->
       <main id="game-panel" class="hidden">
+        <!-- Barra de contexto online (solo visible en modo Multiplayer) -->
+        <section id="mp-match-bar" class="mp-match-bar hidden">
+          <div class="mp-match-meta">
+            <span><strong>Partida Online</strong> · ID: <code id="mp-match-id">—</code></span>
+            <span>Tú juegas como: <strong id="mp-my-identity">—</strong></span>
+          </div>
+          <span id="mp-sync-pill" class="telemetry-pill">Sincronizado</span>
+        </section>
+
         <!-- Marcador y turno activo -->
         <section class="card hud-card" aria-label="Marcador y turno">
           <div id="player-a-card" class="player-card player-a">
@@ -100,6 +280,7 @@
           <div class="gameover-actions">
             <button id="gameover-reset-btn" type="button" class="btn btn-primary">Jugar de nuevo</button>
             <button id="gameover-new-players-btn" type="button" class="btn btn-secondary">Cambiar jugadores</button>
+            <button id="gameover-mp-lobby-btn" type="button" class="btn btn-primary hidden">Volver al lobby online</button>
           </div>
         </section>
 
@@ -109,7 +290,7 @@
         <!-- Visor principal del cubo 3D -->
         <section class="card cube-stage-card">
           <div class="cube-stage-header">
-            <div class="cube-hint">
+            <div id="cube-hint-text" class="cube-hint">
               Arrastra para explorar las 6 caras · Toca o haz clic en una casilla vacía para jugar
             </div>
             <div class="cube-telemetry">
@@ -126,14 +307,23 @@
           <div id="faces-summary" class="faces-summary" aria-label="Estado de las seis caras"></div>
         </section>
 
-        <!-- Controles inferiores -->
-        <section class="controls-bar">
+        <!-- Controles inferiores (Local) -->
+        <section id="local-controls-bar" class="controls-bar">
           <button id="reset-game-btn" type="button" class="btn btn-secondary">Reiniciar partida</button>
           <button id="change-players-btn" type="button" class="btn btn-ghost">Cambiar jugadores</button>
+        </section>
+
+        <!-- Controles inferiores (Multiplayer) -->
+        <section id="mp-controls-bar" class="controls-bar hidden">
+          <button id="mp-sync-now-btn" type="button" class="btn btn-secondary">Sincronizar ahora</button>
+          <button id="mp-back-lobby-btn" type="button" class="btn btn-ghost hidden">Volver al lobby</button>
         </section>
       </main>
     </div>
 
+    <script>
+      window.TRICKY3D_URL_PARAMS = <?!= initialParamsJson ?>;
+    </script>
     <?!= include('Cube3D.js'); ?>
     <?!= include('Game.js'); ?>
   </body>

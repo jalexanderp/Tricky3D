@@ -1,54 +1,124 @@
 <script>
   /**
    * Game.js.html
-   * Controlador principal de Rubik Tic-Tac-Toe 3D (Etapa 4: Integración completa 3D + Motor GAS).
+   * Controlador unificado de Rubik Tic-Tac-Toe 3D:
+   * - Modo Local (1 dispositivo): sin parámetros URL, conserva el comportamiento v1.0.
+   * - Modo Multiplayer Online (2 dispositivos, respaldado por Google Sheets "Jugadas"):
+   *   activado automáticamente cuando llegan ?email=...&alias=... (o desde la pestaña Online).
    *
-   * Flujo de cada jugada:
-   * 1. Jugador activo rota el cubo manualmente y selecciona una celda.
-   * 2. UI pasa a SUBMITTING (bloquea cubo) y consulta google.script.run.apiMakeMove().
-   * 3. Si es inválida: muestra mensaje del servidor y vuelve a IDLE sin rotar.
-   * 4. Si es válida: actualiza cubo 3D y marcador.
-   *    - Si terminó la partida: entra en GAME_OVER (rotación manual libre para inspección, sin clics).
-   *    - Si autoRotateToFace === null (jugada #1): habilita el siguiente turno de inmediato.
-   *    - Si autoRotateToFace es una cara (jugada #2+, penúltima cara):
-   *        entra en ANIMATING (bloquea cubo) -> breve pausa de confirmación (~280 ms) ->
-   *        rotateCubeToFace(targetFace) -> SOLO al terminar la animación habilita el siguiente turno.
-   *
-   * El estado lógico del backend es la única fuente de verdad.
+   * Características Multiplayer:
+   * - Idempotencia al recargar la página (reconecta a partida en curso o sala de espera).
+   * - Lobby con selector de múltiples partidas en espera (muestra Alias de A + Id Juego).
+   * - Sala de espera de Jugador A con timer visible cada 10 segundos.
+   * - Sincronización automática en partida (polling encadenado cada 3 segundos).
+   * - Rotación automática aleatoria tras cada jugada en AMBOS dispositivos para confundir
+   *   al participante y garantizar siempre una rotación visible.
    */
   (function () {
     'use strict';
 
     const FACES = ['FRONT', 'BACK', 'TOP', 'BOTTOM', 'LEFT', 'RIGHT'];
-    const PRE_ROTATE_BEAT_MS = 280;
+    const PRE_ROTATE_BEAT_MS = 300;
+    const WAITING_POLL_SECONDS = 10; // Timer obligatorio de 10 s en sala de espera y lobby
+    const MATCH_POLL_MS = 3000;      // Sincronización ágil durante partida en curso
+
+    const MODES = {
+      LOCAL: 'LOCAL',
+      MULTIPLAYER: 'MULTIPLAYER'
+    };
 
     const UI_STATES = {
       SETUP: 'SETUP',
+      MP_LOADING: 'MP_LOADING',
+      MP_LOBBY: 'MP_LOBBY',
+      MP_WAITING: 'MP_WAITING',
       IDLE: 'IDLE',
+      WAITING_OPPONENT_TURN: 'WAITING_OPPONENT_TURN',
       SUBMITTING: 'SUBMITTING',
       ANIMATING: 'ANIMATING',
       GAME_OVER: 'GAME_OVER'
     };
 
     const appState = {
+      mode: MODES.LOCAL,
       uiState: UI_STATES.SETUP,
       game: null,
       cube: null,
+      sessionToken: 0,
+
+      // Estado específico Multiplayer
+      mpEmail: '',
+      mpAlias: '',
+      mpGameId: '',
+      mpRole: null, // 'A' | 'B'
+      mpLastKnownMoveCount: 0,
+      mpWaitingGames: [],
+
+      // Temporizadores controlados (nunca se superponen)
       pendingRotateTimer: null,
-      sessionToken: 0
+      waitCountdownInterval: null,
+      waitSecondsLeft: WAITING_POLL_SECONDS,
+      waitCheckInFlight: false,
+      lobbyCountdownInterval: null,
+      lobbySecondsLeft: WAITING_POLL_SECONDS,
+      lobbyRefreshInFlight: false,
+      matchPollTimer: null,
+      matchPollInFlight: false
     };
 
     // Referencias DOM
     const dom = {
+      modeBadge: document.getElementById('mode-badge'),
       connectionStatus: document.getElementById('connection-status'),
+
+      // Paneles principales
+      mpLoadingPanel: document.getElementById('mp-loading-panel'),
+      mpLoadingTitle: document.getElementById('mp-loading-title'),
+      mpLoadingDetail: document.getElementById('mp-loading-detail'),
+      mpLobbyPanel: document.getElementById('mp-lobby-panel'),
+      mpWaitingPanel: document.getElementById('mp-waiting-panel'),
       setupPanel: document.getElementById('setup-panel'),
+      gamePanel: document.getElementById('game-panel'),
+
+      // Lobby Multiplayer
+      mpUserAlias: document.getElementById('mp-user-alias'),
+      mpUserEmail: document.getElementById('mp-user-email'),
+      mpLobbyError: document.getElementById('mp-lobby-error'),
+      mpLobbyCountdown: document.getElementById('mp-lobby-countdown'),
+      mpRefreshRoomsBtn: document.getElementById('mp-refresh-rooms-btn'),
+      mpWaitingList: document.getElementById('mp-waiting-list'),
+      mpCreateRoomBtn: document.getElementById('mp-create-room-btn'),
+
+      // Sala de espera (Jugador A)
+      mpWaitingGameId: document.getElementById('mp-waiting-game-id'),
+      mpWaitingPlayerA: document.getElementById('mp-waiting-player-a'),
+      mpWaitingCountdown: document.getElementById('mp-waiting-countdown'),
+      mpWaitingError: document.getElementById('mp-waiting-error'),
+      mpCheckNowBtn: document.getElementById('mp-check-now-btn'),
+      mpCancelWaitBtn: document.getElementById('mp-cancel-wait-btn'),
+
+      // Entrada sin parámetros (Local + acceso manual MP)
+      entryLocalTab: document.getElementById('entry-local-tab'),
+      entryMpTab: document.getElementById('entry-mp-tab'),
+      localSetupSection: document.getElementById('local-setup-section'),
+      mpManualSection: document.getElementById('mp-manual-section'),
       setupForm: document.getElementById('setup-form'),
       playerAInput: document.getElementById('player-a-input'),
       playerBInput: document.getElementById('player-b-input'),
       setupError: document.getElementById('setup-error'),
       startGameBtn: document.getElementById('start-game-btn'),
+      mpManualForm: document.getElementById('mp-manual-form'),
+      mpEmailInput: document.getElementById('mp-email-input'),
+      mpAliasInput: document.getElementById('mp-alias-input'),
+      mpManualError: document.getElementById('mp-manual-error'),
+      mpManualEnterBtn: document.getElementById('mp-manual-enter-btn'),
 
-      gamePanel: document.getElementById('game-panel'),
+      // Partida 3D
+      mpMatchBar: document.getElementById('mp-match-bar'),
+      mpMatchId: document.getElementById('mp-match-id'),
+      mpMyIdentity: document.getElementById('mp-my-identity'),
+      mpSyncPill: document.getElementById('mp-sync-pill'),
+
       playerACard: document.getElementById('player-a-card'),
       playerBCard: document.getElementById('player-b-card'),
       playerAName: document.getElementById('player-a-name'),
@@ -63,32 +133,86 @@
       gameoverDetail: document.getElementById('gameover-detail'),
       gameoverResetBtn: document.getElementById('gameover-reset-btn'),
       gameoverNewPlayersBtn: document.getElementById('gameover-new-players-btn'),
+      gameoverMpLobbyBtn: document.getElementById('gameover-mp-lobby-btn'),
 
       messageBanner: document.getElementById('message-banner'),
+      cubeHintText: document.getElementById('cube-hint-text'),
       cubeContainer: document.getElementById('cube-canvas-container'),
       cubeFrontBadge: document.getElementById('cube-front-badge'),
       cubeStateBadge: document.getElementById('cube-state-badge'),
       facesSummary: document.getElementById('faces-summary'),
 
+      localControlsBar: document.getElementById('local-controls-bar'),
       resetGameBtn: document.getElementById('reset-game-btn'),
-      changePlayersBtn: document.getElementById('change-players-btn')
+      changePlayersBtn: document.getElementById('change-players-btn'),
+      mpControlsBar: document.getElementById('mp-controls-bar'),
+      mpSyncNowBtn: document.getElementById('mp-sync-now-btn'),
+      mpBackLobbyBtn: document.getElementById('mp-back-lobby-btn')
     };
 
-    /**
-     * Cancela temporizadores pendientes (por ejemplo al reiniciar o cambiar de jugadores).
-     */
-    function cancelPendingTimers() {
+    // -------------------------------------------------------------------------
+    // Utilidades de temporizadores, comunicación y vistas
+    // -------------------------------------------------------------------------
+    function stopAllTimers() {
       if (appState.pendingRotateTimer !== null) {
         clearTimeout(appState.pendingRotateTimer);
         appState.pendingRotateTimer = null;
       }
+      if (appState.waitCountdownInterval !== null) {
+        clearInterval(appState.waitCountdownInterval);
+        appState.waitCountdownInterval = null;
+      }
+      if (appState.lobbyCountdownInterval !== null) {
+        clearInterval(appState.lobbyCountdownInterval);
+        appState.lobbyCountdownInterval = null;
+      }
+      if (appState.matchPollTimer !== null) {
+        clearTimeout(appState.matchPollTimer);
+        appState.matchPollTimer = null;
+      }
+      appState.waitCheckInFlight = false;
+      appState.lobbyRefreshInFlight = false;
+      appState.matchPollInFlight = false;
     }
 
-    /**
-     * Invoca una función del backend de Google Apps Script devolviendo una Promise.
-     * @param {string} methodName
-     * @returns {Promise<Object>}
-     */
+    function showOnlyPanel(panelEl) {
+      const panels = [
+        dom.mpLoadingPanel,
+        dom.mpLobbyPanel,
+        dom.mpWaitingPanel,
+        dom.setupPanel,
+        dom.gamePanel
+      ];
+      for (let i = 0; i < panels.length; i++) {
+        panels[i].classList.toggle('hidden', panels[i] !== panelEl);
+      }
+    }
+
+    function setErrorBox(el, message) {
+      if (!message) {
+        el.textContent = '';
+        el.classList.add('hidden');
+        return;
+      }
+      el.textContent = message;
+      el.classList.remove('hidden');
+    }
+
+    function showMessage(message, variant) {
+      if (!message) {
+        dom.messageBanner.textContent = '';
+        dom.messageBanner.className = 'message-banner hidden';
+        return;
+      }
+      dom.messageBanner.textContent = message;
+      dom.messageBanner.className = 'message-banner';
+      if (variant === 'error') {
+        dom.messageBanner.classList.add('is-error');
+      } else if (variant === 'success') {
+        dom.messageBanner.classList.add('is-success');
+      }
+    }
+
     function callBackend(methodName) {
       const args = Array.prototype.slice.call(arguments, 1);
 
@@ -117,7 +241,25 @@
     }
 
     /**
-     * Aplica las restricciones de interacción según la máquina de estados de la UI.
+     * Elige una cara aleatoria distinta a las excluidas (por ejemplo la cara recién jugada
+     * y la cara que ya estaba al frente) para garantizar una rotación visible y desorientadora.
+     * @param {Array<string>} excludedFaces
+     * @returns {string}
+     */
+    function pickRandomConfusingFace(excludedFaces) {
+      const excluded = Array.isArray(excludedFaces) ? excludedFaces : [];
+      const candidates = [];
+      for (let i = 0; i < FACES.length; i++) {
+        if (excluded.indexOf(FACES[i]) === -1) {
+          candidates.push(FACES[i]);
+        }
+      }
+      const pool = candidates.length > 0 ? candidates : FACES;
+      return pool[Math.floor(Math.random() * pool.length)];
+    }
+
+    /**
+     * Actualiza la máquina de estados de la UI y los bloqueos de interacción del cubo 3D.
      * @param {string} nextUiState
      * @param {string} [statusLabel]
      */
@@ -126,27 +268,30 @@
 
       const isSubmitting = nextUiState === UI_STATES.SUBMITTING;
       const isAnimating = nextUiState === UI_STATES.ANIMATING;
+      const isWaitingOpponent = nextUiState === UI_STATES.WAITING_OPPONENT_TURN;
       const isLocked = isSubmitting || isAnimating;
 
-      const defaultLabel = isSubmitting
-        ? 'Validando...'
-        : isAnimating
-          ? 'Rotando cubo...'
-          : nextUiState === UI_STATES.GAME_OVER
-            ? 'Finalizada'
-            : 'Listo';
+      let defaultLabel = 'Listo';
+      if (isSubmitting) defaultLabel = 'Validando...';
+      else if (isAnimating) defaultLabel = 'Rotando cubo...';
+      else if (isWaitingOpponent) defaultLabel = 'Esperando rival...';
+      else if (nextUiState === UI_STATES.MP_WAITING) defaultLabel = 'Esperando contrincante';
+      else if (nextUiState === UI_STATES.MP_LOADING) defaultLabel = 'Conectando...';
+      else if (nextUiState === UI_STATES.GAME_OVER) defaultLabel = 'Finalizada';
 
       dom.connectionStatus.textContent = statusLabel || defaultLabel;
-      dom.connectionStatus.classList.toggle('is-busy', isSubmitting);
+      dom.connectionStatus.classList.toggle('is-busy', isSubmitting || nextUiState === UI_STATES.MP_LOADING);
       dom.connectionStatus.classList.toggle('is-animating', isAnimating);
 
       dom.cubeStateBadge.textContent = isSubmitting
         ? 'Validando'
         : isAnimating
           ? 'Rotando (bloqueado)'
-          : nextUiState === UI_STATES.GAME_OVER
-            ? 'Inspección'
-            : 'Libre';
+          : isWaitingOpponent
+            ? 'Solo exploración'
+            : nextUiState === UI_STATES.GAME_OVER
+              ? 'Inspección'
+              : 'Tu turno';
       dom.cubeStateBadge.classList.toggle('is-busy', isSubmitting);
       dom.cubeStateBadge.classList.toggle('is-animating', isAnimating);
 
@@ -155,6 +300,7 @@
       dom.changePlayersBtn.disabled = isLocked;
       dom.gameoverResetBtn.disabled = isLocked;
       dom.gameoverNewPlayersBtn.disabled = isLocked;
+      dom.mpSyncNowBtn.disabled = isLocked;
 
       if (appState.cube) {
         if (nextUiState === UI_STATES.IDLE) {
@@ -162,7 +308,11 @@
             allowManualRotation: true,
             allowCellSelection: true
           });
-        } else if (nextUiState === UI_STATES.GAME_OVER) {
+        } else if (
+          nextUiState === UI_STATES.WAITING_OPPONENT_TURN ||
+          nextUiState === UI_STATES.GAME_OVER
+        ) {
+          // En espera de rival o partida terminada: se puede explorar el cubo, pero no marcar celdas
           appState.cube.setInteractionMode({
             allowManualRotation: true,
             allowCellSelection: false
@@ -176,34 +326,8 @@
       }
     }
 
-    function showSetupError(message) {
-      if (!message) {
-        dom.setupError.textContent = '';
-        dom.setupError.classList.add('hidden');
-        return;
-      }
-      dom.setupError.textContent = message;
-      dom.setupError.classList.remove('hidden');
-    }
-
-    function showMessage(message, variant) {
-      if (!message) {
-        dom.messageBanner.textContent = '';
-        dom.messageBanner.className = 'message-banner hidden';
-        return;
-      }
-      dom.messageBanner.textContent = message;
-      dom.messageBanner.className = 'message-banner';
-      if (variant === 'error') {
-        dom.messageBanner.classList.add('is-error');
-      } else if (variant === 'success') {
-        dom.messageBanner.classList.add('is-success');
-      }
-    }
-
     /**
-     * Garantiza que el cubo 3D esté inicializado y con dimensiones actualizadas.
-     * @returns {Promise<Object>}
+     * Garantiza que Cube3D esté montado y con dimensiones correctas tras mostrar #game-panel.
      */
     function ensureCubeReady() {
       return new Promise(function (resolve, reject) {
@@ -247,18 +371,19 @@
       });
     }
 
-    /**
-     * Renderiza el HUD de marcador y turno.
-     * @param {Object} game
-     * @param {boolean} [hideIncomingTurn] - True mientras la rotación automática está en curso.
-     */
+    // -------------------------------------------------------------------------
+    // Renderizado compartido del HUD y resumen de las 6 caras
+    // -------------------------------------------------------------------------
     function renderHud(game, hideIncomingTurn) {
       const playerA = game.players.A;
       const playerB = game.players.B;
       const isFinished = game.status === 'FINISHED';
+      const isMp = appState.mode === MODES.MULTIPLAYER;
 
-      dom.playerAName.textContent = playerA.name;
-      dom.playerBName.textContent = playerB.name;
+      dom.playerAName.textContent =
+        isMp && appState.mpRole === 'A' ? playerA.name + ' (Tú)' : playerA.name;
+      dom.playerBName.textContent =
+        isMp && appState.mpRole === 'B' ? playerB.name + ' (Tú)' : playerB.name;
       dom.playerAScore.textContent = String(playerA.score);
       dom.playerBScore.textContent = String(playerB.score);
 
@@ -272,10 +397,32 @@
         dom.currentTurnDisplay.textContent = 'Rotando cubo...';
       } else {
         const active = game.players[game.currentPlayer];
-        dom.currentTurnDisplay.textContent = active.name + ' (' + active.symbol + ')';
+        if (isMp) {
+          dom.currentTurnDisplay.textContent =
+            game.currentPlayer === appState.mpRole
+              ? '¡Tu turno! (' + active.symbol + ')'
+              : 'Turno de ' + active.name + ' (' + active.symbol + ')';
+        } else {
+          dom.currentTurnDisplay.textContent = active.name + ' (' + active.symbol + ')';
+        }
       }
 
       dom.moveMetaDisplay.textContent = 'Jugadas: ' + game.history.length;
+
+      // Alternar controles inferiores y barra de contexto según modo Local vs Multiplayer
+      dom.mpMatchBar.classList.toggle('hidden', !isMp);
+      dom.localControlsBar.classList.toggle('hidden', isMp);
+      dom.mpControlsBar.classList.toggle('hidden', !isMp);
+      dom.gameoverResetBtn.classList.toggle('hidden', isMp);
+      dom.gameoverNewPlayersBtn.classList.toggle('hidden', isMp);
+      dom.gameoverMpLobbyBtn.classList.toggle('hidden', !isMp);
+      dom.mpBackLobbyBtn.classList.toggle('hidden', !isMp || !isFinished);
+
+      if (isMp) {
+        dom.mpMatchId.textContent = appState.mpGameId;
+        const me = appState.mpRole === 'A' ? playerA : playerB;
+        dom.mpMyIdentity.textContent = me.name + ' (' + me.symbol + ')';
+      }
 
       if (isFinished) {
         dom.gameoverBanner.classList.remove('hidden');
@@ -283,8 +430,15 @@
           dom.gameoverTitle.textContent = '¡Empate final!';
         } else {
           const winnerPlayer = game.players[game.winner];
-          dom.gameoverTitle.textContent =
-            '¡Ganó ' + winnerPlayer.name + ' (' + winnerPlayer.symbol + ')!';
+          if (isMp) {
+            dom.gameoverTitle.textContent =
+              game.winner === appState.mpRole
+                ? '¡Ganaste la partida! (' + winnerPlayer.symbol + ')'
+                : 'Ganó ' + winnerPlayer.name + ' (' + winnerPlayer.symbol + ')';
+          } else {
+            dom.gameoverTitle.textContent =
+              '¡Ganó ' + winnerPlayer.name + ' (' + winnerPlayer.symbol + ')!';
+          }
         }
 
         const reasonText =
@@ -307,10 +461,6 @@
       }
     }
 
-    /**
-     * Renderiza la barra resumen de las 6 caras (solo estado disponible/ganada/empate).
-     * @param {Object} game
-     */
     function renderFacesSummary(game) {
       dom.facesSummary.innerHTML = '';
 
@@ -348,7 +498,648 @@
       }
     }
 
-    function buildTurnPrompt(game, moveResult) {
+    // -------------------------------------------------------------------------
+    // FLUJO MULTIPLAYER (LOBBY, SELECTOR MULTI-SALA, ESPERA 10s, PARTIDA 3D)
+    // -------------------------------------------------------------------------
+    function renderWaitingRoomsList(waitingGames) {
+      appState.mpWaitingGames = Array.isArray(waitingGames) ? waitingGames : [];
+      dom.mpWaitingList.innerHTML = '';
+
+      if (appState.mpWaitingGames.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'waiting-empty';
+        empty.textContent =
+          'No hay jugadores esperando en este momento. Crea una nueva partida para esperar contrincante.';
+        dom.mpWaitingList.appendChild(empty);
+        return;
+      }
+
+      for (let i = 0; i < appState.mpWaitingGames.length; i++) {
+        const room = appState.mpWaitingGames[i];
+
+        const item = document.createElement('div');
+        item.className = 'waiting-item';
+
+        const info = document.createElement('div');
+        info.className = 'waiting-item-info';
+
+        const title = document.createElement('div');
+        title.className = 'waiting-item-title';
+        title.textContent = room.playerAAlias + ' está esperando contrincante';
+
+        const meta = document.createElement('div');
+        meta.className = 'waiting-item-meta';
+        meta.textContent =
+          'ID Juego: ' + room.gameId + (room.timestamp ? ' · Creada: ' + room.timestamp : '');
+
+        info.appendChild(title);
+        info.appendChild(meta);
+
+        const joinBtn = document.createElement('button');
+        joinBtn.type = 'button';
+        joinBtn.className = 'btn btn-primary btn-sm';
+        joinBtn.textContent = 'Jugar contra ' + room.playerAAlias;
+        joinBtn.dataset.gameId = room.gameId;
+        joinBtn.addEventListener('click', function () {
+          handleMpJoinGame(room.gameId);
+        });
+
+        item.appendChild(info);
+        item.appendChild(joinBtn);
+        dom.mpWaitingList.appendChild(item);
+      }
+    }
+
+    function startLobbyAutoRefresh() {
+      stopAllTimers();
+      appState.lobbySecondsLeft = WAITING_POLL_SECONDS;
+      dom.mpLobbyCountdown.textContent = 'Actualiza en ' + appState.lobbySecondsLeft + ' s';
+
+      const token = appState.sessionToken;
+      appState.lobbyCountdownInterval = setInterval(function () {
+        if (token !== appState.sessionToken || appState.uiState !== UI_STATES.MP_LOBBY) {
+          return;
+        }
+        if (appState.lobbyRefreshInFlight) {
+          return;
+        }
+        appState.lobbySecondsLeft -= 1;
+        if (appState.lobbySecondsLeft <= 0) {
+          refreshLobbyRooms(true);
+        } else {
+          dom.mpLobbyCountdown.textContent = 'Actualiza en ' + appState.lobbySecondsLeft + ' s';
+        }
+      }, 1000);
+    }
+
+    async function refreshLobbyRooms(isAuto) {
+      if (appState.lobbyRefreshInFlight || !appState.mpEmail) {
+        return;
+      }
+      const token = appState.sessionToken;
+      appState.lobbyRefreshInFlight = true;
+      dom.mpLobbyCountdown.textContent = 'Actualizando...';
+      dom.mpRefreshRoomsBtn.disabled = true;
+
+      try {
+        const res = await callBackend('apiMpListWaitingGames', appState.mpEmail);
+        if (token !== appState.sessionToken || appState.uiState !== UI_STATES.MP_LOBBY) {
+          return;
+        }
+        if (res && res.ok) {
+          renderWaitingRoomsList(res.waitingGames);
+          if (!isAuto) {
+            setErrorBox(dom.mpLobbyError, '');
+          }
+        }
+      } catch (err) {
+        if (token === appState.sessionToken && !isAuto) {
+          setErrorBox(dom.mpLobbyError, err.message);
+        }
+      } finally {
+        appState.lobbyRefreshInFlight = false;
+        dom.mpRefreshRoomsBtn.disabled = false;
+        appState.lobbySecondsLeft = WAITING_POLL_SECONDS;
+        dom.mpLobbyCountdown.textContent = 'Actualiza en ' + appState.lobbySecondsLeft + ' s';
+      }
+    }
+
+    function showMpLobby(waitingGames) {
+      stopAllTimers();
+      appState.sessionToken += 1;
+      appState.mode = MODES.MULTIPLAYER;
+      appState.game = null;
+      appState.mpGameId = '';
+      appState.mpRole = null;
+      appState.mpLastKnownMoveCount = 0;
+
+      dom.modeBadge.textContent = 'Multiplayer Online';
+      dom.mpUserAlias.textContent = appState.mpAlias;
+      dom.mpUserEmail.textContent = appState.mpEmail;
+      setErrorBox(dom.mpLobbyError, '');
+
+      showOnlyPanel(dom.mpLobbyPanel);
+      setUiState(UI_STATES.MP_LOBBY, 'En lobby');
+      renderWaitingRoomsList(waitingGames);
+      startLobbyAutoRefresh();
+    }
+
+    function showMpWaitingRoom(match) {
+      stopAllTimers();
+      appState.sessionToken += 1;
+      appState.mode = MODES.MULTIPLAYER;
+      appState.mpGameId = match.gameId;
+      appState.mpRole = 'A';
+      appState.game = match.state;
+
+      dom.modeBadge.textContent = 'Multiplayer · Esperando';
+      dom.mpWaitingGameId.textContent = match.gameId;
+      dom.mpWaitingPlayerA.textContent = match.playerAAlias + ' (X)';
+      setErrorBox(dom.mpWaitingError, '');
+
+      showOnlyPanel(dom.mpWaitingPanel);
+      setUiState(UI_STATES.MP_WAITING, 'Esperando contrincante');
+      startWaitingRoomTimer();
+    }
+
+    /**
+     * Timer de 10 segundos para que Jugador A revise periódicamente si Jugador B aceptó la partida.
+     */
+    function startWaitingRoomTimer() {
+      if (appState.waitCountdownInterval !== null) {
+        clearInterval(appState.waitCountdownInterval);
+      }
+      appState.waitSecondsLeft = WAITING_POLL_SECONDS;
+      dom.mpWaitingCountdown.textContent = appState.waitSecondsLeft + ' s';
+
+      const token = appState.sessionToken;
+      appState.waitCountdownInterval = setInterval(function () {
+        if (token !== appState.sessionToken || appState.uiState !== UI_STATES.MP_WAITING) {
+          return;
+        }
+        if (appState.waitCheckInFlight) {
+          return;
+        }
+        appState.waitSecondsLeft -= 1;
+        if (appState.waitSecondsLeft <= 0) {
+          checkWaitingRoomStatus();
+        } else {
+          dom.mpWaitingCountdown.textContent = appState.waitSecondsLeft + ' s';
+        }
+      }, 1000);
+    }
+
+    async function checkWaitingRoomStatus() {
+      if (appState.waitCheckInFlight || !appState.mpGameId || !appState.mpEmail) {
+        return;
+      }
+      const token = appState.sessionToken;
+      appState.waitCheckInFlight = true;
+      dom.mpWaitingCountdown.textContent = 'Revisando...';
+      dom.mpCheckNowBtn.disabled = true;
+
+      try {
+        const res = await callBackend('apiMpGetMatchState', appState.mpGameId, appState.mpEmail);
+        if (token !== appState.sessionToken || appState.uiState !== UI_STATES.MP_WAITING) {
+          return;
+        }
+        if (!res || !res.ok) {
+          setErrorBox(dom.mpWaitingError, res && res.error ? res.error : 'No fue posible verificar la sala.');
+          return;
+        }
+
+        if (res.sheetStatus === 'En curso') {
+          await enterMultiplayerMatch(res.match, 'A');
+          return;
+        }
+        if (res.sheetStatus === 'Cancelado') {
+          const listRes = await callBackend('apiMpListWaitingGames', appState.mpEmail);
+          showMpLobby(listRes && listRes.ok ? listRes.waitingGames : []);
+          return;
+        }
+        setErrorBox(dom.mpWaitingError, '');
+      } catch (err) {
+        if (token === appState.sessionToken) {
+          setErrorBox(dom.mpWaitingError, err.message);
+        }
+      } finally {
+        appState.waitCheckInFlight = false;
+        dom.mpCheckNowBtn.disabled = false;
+        if (token === appState.sessionToken && appState.uiState === UI_STATES.MP_WAITING) {
+          appState.waitSecondsLeft = WAITING_POLL_SECONDS;
+          dom.mpWaitingCountdown.textContent = appState.waitSecondsLeft + ' s';
+        }
+      }
+    }
+
+    /**
+     * Inicia o reconecta una sesión multiplayer idempotente con email + alias (+ opcional gameId).
+     */
+    async function enterMultiplayerSession(email, alias, requestedGameId) {
+      stopAllTimers();
+      appState.sessionToken += 1;
+      const token = appState.sessionToken;
+
+      appState.mode = MODES.MULTIPLAYER;
+      appState.mpEmail = String(email || '').trim().toLowerCase();
+      appState.mpAlias = String(alias || '').trim() || appState.mpEmail.split('@')[0];
+
+      dom.modeBadge.textContent = 'Multiplayer Online';
+      dom.mpLoadingTitle.textContent = 'Verificando sesión...';
+      dom.mpLoadingDetail.textContent =
+        'Consultando tu estado en la hoja Jugadas para ' + appState.mpAlias + ' (' + appState.mpEmail + ').';
+      showOnlyPanel(dom.mpLoadingPanel);
+      setUiState(UI_STATES.MP_LOADING, 'Conectando...');
+
+      try {
+        const res = await callBackend(
+          'apiMpCheckSession',
+          appState.mpEmail,
+          appState.mpAlias,
+          requestedGameId || ''
+        );
+        if (token !== appState.sessionToken) {
+          return;
+        }
+        if (!res || !res.ok) {
+          showLocalEntryWithError(res && res.error ? res.error : 'No fue posible iniciar sesión multiplayer.');
+          return;
+        }
+
+        appState.mpEmail = res.playerEmail;
+        appState.mpAlias = res.playerAlias;
+
+        if (res.action === 'RESUME_MATCH' || res.action === 'VIEW_FINISHED') {
+          await enterMultiplayerMatch(res.match, res.playerRole);
+        } else if (res.action === 'RESUME_WAITING') {
+          showMpWaitingRoom(res.match);
+        } else {
+          showMpLobby(res.waitingGames);
+        }
+      } catch (err) {
+        if (token === appState.sessionToken) {
+          showLocalEntryWithError(err.message);
+        }
+      }
+    }
+
+    async function handleMpCreateWaitingGame() {
+      if (appState.uiState !== UI_STATES.MP_LOBBY) {
+        return;
+      }
+      const token = appState.sessionToken;
+      setErrorBox(dom.mpLobbyError, '');
+      dom.mpCreateRoomBtn.disabled = true;
+
+      try {
+        const res = await callBackend('apiMpCreateWaitingGame', appState.mpEmail, appState.mpAlias);
+        if (token !== appState.sessionToken) {
+          return;
+        }
+        if (!res || !res.ok) {
+          setErrorBox(dom.mpLobbyError, res && res.error ? res.error : 'No se pudo crear la sala.');
+          return;
+        }
+
+        if (res.action === 'RESUME_MATCH') {
+          await enterMultiplayerMatch(res.match, res.playerRole);
+        } else {
+          showMpWaitingRoom(res.match);
+        }
+      } catch (err) {
+        if (token === appState.sessionToken) {
+          setErrorBox(dom.mpLobbyError, err.message);
+        }
+      } finally {
+        dom.mpCreateRoomBtn.disabled = false;
+      }
+    }
+
+    async function handleMpJoinGame(gameId) {
+      if (appState.uiState !== UI_STATES.MP_LOBBY) {
+        return;
+      }
+      const token = appState.sessionToken;
+      setErrorBox(dom.mpLobbyError, '');
+      setUiState(UI_STATES.SUBMITTING, 'Uniéndose a partida...');
+
+      try {
+        const res = await callBackend('apiMpJoinGame', gameId, appState.mpEmail, appState.mpAlias);
+        if (token !== appState.sessionToken) {
+          return;
+        }
+        if (!res || !res.ok) {
+          setUiState(UI_STATES.MP_LOBBY, 'En lobby');
+          setErrorBox(dom.mpLobbyError, res && res.error ? res.error : 'No fue posible unirse.');
+          if (res && Array.isArray(res.waitingGames)) {
+            renderWaitingRoomsList(res.waitingGames);
+          }
+          return;
+        }
+
+        await enterMultiplayerMatch(res.match, 'B');
+      } catch (err) {
+        if (token === appState.sessionToken) {
+          setUiState(UI_STATES.MP_LOBBY, 'En lobby');
+          setErrorBox(dom.mpLobbyError, err.message);
+        }
+      }
+    }
+
+    async function handleMpCancelWaiting() {
+      if (appState.uiState !== UI_STATES.MP_WAITING || !appState.mpGameId) {
+        return;
+      }
+      const token = appState.sessionToken;
+      dom.mpCancelWaitBtn.disabled = true;
+
+      try {
+        const res = await callBackend('apiMpCancelWaitingGame', appState.mpGameId, appState.mpEmail);
+        if (token !== appState.sessionToken) {
+          return;
+        }
+        if (!res || !res.ok) {
+          setErrorBox(dom.mpWaitingError, res && res.error ? res.error : 'No se pudo cancelar la espera.');
+          return;
+        }
+        showMpLobby(res.waitingGames || []);
+      } catch (err) {
+        if (token === appState.sessionToken) {
+          setErrorBox(dom.mpWaitingError, err.message);
+        }
+      } finally {
+        dom.mpCancelWaitBtn.disabled = false;
+      }
+    }
+
+    /**
+     * Abre el tablero 3D sincronizado para una partida Multiplayer En curso o Terminada.
+     */
+    async function enterMultiplayerMatch(match, playerRole) {
+      stopAllTimers();
+      appState.sessionToken += 1;
+      appState.mode = MODES.MULTIPLAYER;
+      appState.mpGameId = match.gameId;
+      appState.mpRole = playerRole;
+      appState.mpLastKnownMoveCount = match.moveCount;
+      appState.game = match.state;
+
+      dom.modeBadge.textContent = 'Multiplayer · ' + match.gameId;
+      showOnlyPanel(dom.gamePanel);
+
+      const cube = await ensureCubeReady();
+      cube.resetView();
+      cube.renderState(match.state);
+      renderFacesSummary(match.state);
+      renderHud(match.state, false);
+
+      applyMultiplayerTurnState(match.state, null);
+    }
+
+    function applyMultiplayerTurnState(game, lastOutcomeText) {
+      if (game.status === 'FINISHED') {
+        setUiState(UI_STATES.GAME_OVER, 'Finalizada');
+        dom.mpSyncPill.textContent = 'Partida finalizada';
+        dom.cubeHintText.textContent =
+          'Partida finalizada · Arrastra el cubo para inspeccionar el resultado';
+        showMessage('Partida finalizada. Puedes rotar el cubo para revisar todas las caras.', 'success');
+        return;
+      }
+
+      const isMyTurn = game.currentPlayer === appState.mpRole;
+      const opponent = game.players[appState.mpRole === 'A' ? 'B' : 'A'];
+
+      if (isMyTurn) {
+        setUiState(UI_STATES.IDLE, 'Tu turno');
+        dom.mpSyncPill.textContent = 'Tu turno';
+        dom.cubeHintText.textContent =
+          '¡Es tu turno! Arrastra para explorar las 6 caras y toca una casilla vacía';
+        const prefix = lastOutcomeText ? lastOutcomeText + ' ' : '';
+        showMessage(
+          prefix +
+            (game.history.length === 0
+              ? 'Comienzas la partida. Elige cualquier cara del cubo para tu primera jugada.'
+              : '¡Es tu turno! Explora el cubo para identificar la jugada de ' +
+                opponent.name +
+                ' y realiza tu movimiento.'),
+          lastOutcomeText ? 'success' : 'info'
+        );
+      } else {
+        setUiState(UI_STATES.WAITING_OPPONENT_TURN, 'Esperando rival...');
+        dom.mpSyncPill.textContent = 'Esperando a ' + opponent.name + '...';
+        dom.cubeHintText.textContent =
+          'Esperando jugada de ' + opponent.name + ' · Puedes rotar el cubo libremente para observar';
+        const prefix = lastOutcomeText ? lastOutcomeText + ' ' : '';
+        showMessage(
+          prefix + 'Esperando a que ' + opponent.name + ' (' + opponent.symbol + ') realice su jugada...',
+          'info'
+        );
+        scheduleMultiplayerMatchPoll();
+      }
+    }
+
+    function scheduleMultiplayerMatchPoll() {
+      if (appState.matchPollTimer !== null) {
+        clearTimeout(appState.matchPollTimer);
+      }
+      const token = appState.sessionToken;
+      appState.matchPollTimer = setTimeout(function () {
+        appState.matchPollTimer = null;
+        pollMultiplayerMatchState(token);
+      }, MATCH_POLL_MS);
+    }
+
+    async function pollMultiplayerMatchState(expectedToken) {
+      const token = expectedToken !== undefined ? expectedToken : appState.sessionToken;
+      if (
+        token !== appState.sessionToken ||
+        appState.mode !== MODES.MULTIPLAYER ||
+        appState.uiState !== UI_STATES.WAITING_OPPONENT_TURN ||
+        appState.matchPollInFlight
+      ) {
+        return;
+      }
+
+      appState.matchPollInFlight = true;
+      dom.mpSyncPill.textContent = 'Sincronizando...';
+
+      try {
+        const res = await callBackend('apiMpGetMatchState', appState.mpGameId, appState.mpEmail);
+        if (token !== appState.sessionToken || appState.uiState !== UI_STATES.WAITING_OPPONENT_TURN) {
+          return;
+        }
+        if (!res || !res.ok || !res.match) {
+          dom.mpSyncPill.textContent = 'Reintentando...';
+          scheduleMultiplayerMatchPoll();
+          return;
+        }
+
+        const serverMatch = res.match;
+        const serverGame = serverMatch.state;
+
+        // ¿Hubo una nueva jugada del contrincante?
+        if (serverMatch.moveCount > appState.mpLastKnownMoveCount) {
+          appState.mpLastKnownMoveCount = serverMatch.moveCount;
+          appState.game = serverGame;
+
+          appState.cube.renderState(serverGame);
+          renderFacesSummary(serverGame);
+
+          // Si la jugada del rival terminó la partida, no rotar para dejar visible el desenlace
+          if (serverGame.status === 'FINISHED' || serverMatch.sheetStatus === 'Terminado') {
+            renderHud(serverGame, false);
+            applyMultiplayerTurnState(serverGame, null);
+            return;
+          }
+
+          // Rotación aleatoria al recibir la jugada del rival (para confundir y forzar observación)
+          const lastMoveFace = serverGame.lastMove ? serverGame.lastMove.face : null;
+          const randomTargetFace = pickRandomConfusingFace([
+            lastMoveFace,
+            appState.cube.getFrontFace()
+          ]);
+
+          renderHud(serverGame, true);
+          setUiState(UI_STATES.ANIMATING, 'Rotando cubo...');
+          dom.mpSyncPill.textContent = 'Nueva jugada recibida';
+          showMessage('Tu contrincante realizó una jugada. Orientando el cubo...', 'info');
+
+          appState.cube.rotateCubeToFace(randomTargetFace, function () {
+            if (token !== appState.sessionToken) {
+              return;
+            }
+            renderHud(serverGame, false);
+            applyMultiplayerTurnState(serverGame, null);
+          });
+          return;
+        }
+
+        // Sin cambios todavía: seguir esperando
+        const opp = appState.game.players[appState.mpRole === 'A' ? 'B' : 'A'];
+        dom.mpSyncPill.textContent = 'Esperando a ' + opp.name + '...';
+        scheduleMultiplayerMatchPoll();
+      } catch (err) {
+        if (token === appState.sessionToken && appState.uiState === UI_STATES.WAITING_OPPONENT_TURN) {
+          dom.mpSyncPill.textContent = 'Reintentando...';
+          scheduleMultiplayerMatchPoll();
+        }
+      } finally {
+        appState.matchPollInFlight = false;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // MANEJO UNIFICADO DE CLIC EN CELDA DEL CUBO 3D (LOCAL Y MULTIPLAYER)
+    // -------------------------------------------------------------------------
+    async function handleCubeCellSelect(faceId, cellIndex) {
+      if (appState.uiState !== UI_STATES.IDLE || !appState.game || !appState.cube) {
+        return;
+      }
+      if (appState.cube.isAnimating()) {
+        return;
+      }
+
+      if (appState.mode === MODES.MULTIPLAYER) {
+        await handleMultiplayerMove(faceId, cellIndex);
+      } else {
+        await handleLocalMove(faceId, cellIndex);
+      }
+    }
+
+    async function handleMultiplayerMove(faceId, cellIndex) {
+      const game = appState.game;
+      if (game.currentPlayer !== appState.mpRole) {
+        return;
+      }
+
+      const tokenAtCall = appState.sessionToken;
+      setUiState(UI_STATES.SUBMITTING, 'Guardando en Sheets...');
+      dom.mpSyncPill.textContent = 'Guardando jugada...';
+
+      try {
+        const res = await callBackend(
+          'apiMpMakeMove',
+          appState.mpGameId,
+          appState.mpEmail,
+          faceId,
+          cellIndex
+        );
+        if (tokenAtCall !== appState.sessionToken) {
+          return;
+        }
+        if (!res) {
+          setUiState(UI_STATES.IDLE, 'Error');
+          showMessage('Respuesta vacía del servidor.', 'error');
+          return;
+        }
+
+        if (!res.ok) {
+          // Si el estado en Sheets ya avanzó, resincronizar
+          if (res.match && res.match.state) {
+            appState.game = res.match.state;
+            appState.mpLastKnownMoveCount = res.match.moveCount;
+            appState.cube.renderState(res.match.state);
+            renderFacesSummary(res.match.state);
+            renderHud(res.match.state, false);
+          }
+          setUiState(
+            appState.game.currentPlayer === appState.mpRole
+              ? UI_STATES.IDLE
+              : UI_STATES.WAITING_OPPONENT_TURN,
+            'Listo'
+          );
+          showMessage(res.error || 'Movimiento inválido.', 'error');
+          if (appState.uiState === UI_STATES.WAITING_OPPONENT_TURN) {
+            scheduleMultiplayerMatchPoll();
+          }
+          return;
+        }
+
+        const nextGame = res.state;
+        const move = res.moveResult;
+        appState.game = nextGame;
+        appState.mpLastKnownMoveCount = res.match.moveCount;
+
+        // 1. Mostrar inmediatamente la marca del jugador y actualizar marcador/caras
+        appState.cube.renderState(nextGame);
+        renderFacesSummary(nextGame);
+
+        // 2. Si terminó la partida, dejar visible el estado final sin rotar
+        if (move && move.gameOver) {
+          renderHud(nextGame, false);
+          applyMultiplayerTurnState(nextGame, null);
+          return;
+        }
+
+        // 3. Rotación aleatoria visible también para quien acaba de jugar
+        let outcomeText = '';
+        if (move && move.faceOutcome === 'WON') {
+          outcomeText = '¡Conquistaste la cara ' + move.face + ' (+1 punto)!';
+        } else if (move && move.faceOutcome === 'DRAW') {
+          outcomeText = 'La cara ' + move.face + ' terminó en empate y quedó bloqueada.';
+        }
+
+        renderHud(nextGame, true);
+        setUiState(UI_STATES.ANIMATING, 'Rotando cubo...');
+        dom.mpSyncPill.textContent = 'Rotando cubo...';
+        showMessage(
+          (outcomeText ? outcomeText + ' ' : 'Jugada registrada (' + res.moveCode + '). ') +
+            'Rotando cubo...',
+          outcomeText ? 'success' : 'info'
+        );
+
+        const randomTargetFace = pickRandomConfusingFace([
+          move.face,
+          appState.cube.getFrontFace()
+        ]);
+
+        appState.pendingRotateTimer = setTimeout(function () {
+          appState.pendingRotateTimer = null;
+          if (tokenAtCall !== appState.sessionToken || !appState.cube) {
+            return;
+          }
+
+          appState.cube.rotateCubeToFace(randomTargetFace, function () {
+            if (tokenAtCall !== appState.sessionToken) {
+              return;
+            }
+            renderHud(nextGame, false);
+            applyMultiplayerTurnState(nextGame, outcomeText);
+          });
+        }, PRE_ROTATE_BEAT_MS);
+      } catch (err) {
+        if (tokenAtCall !== appState.sessionToken) {
+          return;
+        }
+        setUiState(UI_STATES.IDLE, 'Error');
+        showMessage(err.message, 'error');
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // FLUJO LOCAL (1 DISPOSITIVO — CONSERVADO DE v1.0)
+    // -------------------------------------------------------------------------
+    function buildLocalTurnPrompt(game, moveResult) {
       const nextPlayer = game.players[game.currentPlayer];
       const baseTurnText =
         'Turno de ' + nextPlayer.name + ' (' + nextPlayer.symbol + '). Explora el cubo y elige tu jugada.';
@@ -356,47 +1147,31 @@
       if (!moveResult) {
         return { text: baseTurnText, variant: 'info' };
       }
-
       if (moveResult.faceOutcome === 'WON') {
         const winnerName = game.players[moveResult.faceWinner].name;
         return {
           text:
-            '¡' +
-            winnerName +
-            ' conquistó la cara ' +
-            moveResult.face +
-            ' (+1 punto)! ' +
-            baseTurnText,
+            '¡' + winnerName + ' conquistó la cara ' + moveResult.face + ' (+1 punto)! ' + baseTurnText,
           variant: 'success'
         };
       }
-
       if (moveResult.faceOutcome === 'DRAW') {
         return {
-          text:
-            'La cara ' +
-            moveResult.face +
-            ' terminó en empate y quedó bloqueada. ' +
-            baseTurnText,
+          text: 'La cara ' + moveResult.face + ' terminó en empate y quedó bloqueada. ' + baseTurnText,
           variant: 'info'
         };
       }
-
       return { text: baseTurnText, variant: 'info' };
     }
 
-    /**
-     * Muestra la partida recién iniciada o reiniciada y sincroniza el cubo 3D.
-     * @param {Object} game
-     * @param {string} welcomeMessage
-     */
-    async function mountAndRenderNewGame(game, welcomeMessage) {
-      cancelPendingTimers();
+    async function mountAndRenderLocalGame(game, welcomeMessage) {
+      stopAllTimers();
       appState.sessionToken += 1;
+      appState.mode = MODES.LOCAL;
       appState.game = game;
 
-      dom.setupPanel.classList.add('hidden');
-      dom.gamePanel.classList.remove('hidden');
+      dom.modeBadge.textContent = 'Modo Local · 1 dispositivo';
+      showOnlyPanel(dom.gamePanel);
 
       const cube = await ensureCubeReady();
       cube.resetView();
@@ -408,10 +1183,7 @@
       showMessage(welcomeMessage, 'info');
     }
 
-    /**
-     * Inicia una partida nueva en el backend real.
-     */
-    async function handleStartGame(event) {
+    async function handleLocalStartGame(event) {
       event.preventDefault();
       if (appState.uiState === UI_STATES.SUBMITTING || appState.uiState === UI_STATES.ANIMATING) {
         return;
@@ -419,13 +1191,12 @@
 
       const nameA = dom.playerAInput.value.trim();
       const nameB = dom.playerBInput.value.trim();
-
       if (!nameA || !nameB) {
-        showSetupError('Debes ingresar el pseudónimo de ambos jugadores.');
+        setErrorBox(dom.setupError, 'Debes ingresar el pseudónimo de ambos jugadores.');
         return;
       }
 
-      showSetupError('');
+      setErrorBox(dom.setupError, '');
       showMessage('', 'info');
       setUiState(UI_STATES.SUBMITTING, 'Creando partida...');
 
@@ -433,35 +1204,23 @@
         const res = await callBackend('apiCreateGame', nameA, nameB);
         if (!res || !res.ok) {
           setUiState(UI_STATES.SETUP, 'Listo');
-          showSetupError(res && res.error ? res.error : 'No fue posible iniciar la partida.');
+          setErrorBox(dom.setupError, res && res.error ? res.error : 'No fue posible iniciar la partida.');
           return;
         }
 
-        await mountAndRenderNewGame(
+        await mountAndRenderLocalGame(
           res.state,
-          'Partida iniciada. Turno de ' +
+          'Partida local iniciada. Turno de ' +
             res.state.players.A.name +
             ' (X). Arrastra para explorar el cubo y toca una celda.'
         );
       } catch (err) {
         setUiState(UI_STATES.SETUP, 'Error');
-        showSetupError(err.message);
+        setErrorBox(dom.setupError, err.message);
       }
     }
 
-    /**
-     * Maneja la selección de una celda en el cubo 3D y ejecuta el ciclo completo de turno.
-     * @param {string} faceId
-     * @param {number} cellIndex
-     */
-    async function handleCubeCellSelect(faceId, cellIndex) {
-      if (appState.uiState !== UI_STATES.IDLE || !appState.game || !appState.cube) {
-        return;
-      }
-      if (appState.cube.isAnimating()) {
-        return;
-      }
-
+    async function handleLocalMove(faceId, cellIndex) {
       const game = appState.game;
       const activePlayerId = game.currentPlayer;
       const tokenAtCall = appState.sessionToken;
@@ -470,18 +1229,14 @@
 
       try {
         const res = await callBackend('apiMakeMove', game.id, activePlayerId, faceId, cellIndex);
-
-        // Ignorar respuesta obsoleta si la partida fue reiniciada mientras viajaba la petición
         if (tokenAtCall !== appState.sessionToken) {
           return;
         }
-
         if (!res) {
           setUiState(UI_STATES.IDLE, 'Error');
           showMessage('Respuesta vacía del servidor.', 'error');
           return;
         }
-
         if (!res.ok) {
           setUiState(UI_STATES.IDLE, 'Listo');
           showMessage(res.error || 'Movimiento inválido.', 'error');
@@ -492,11 +1247,9 @@
         const move = res.moveResult;
         appState.game = nextGame;
 
-        // 1. Actualizar inmediatamente la representación 3D y el estado de caras/marcador
         appState.cube.renderState(nextGame);
         renderFacesSummary(nextGame);
 
-        // 2. Verificar fin de partida (sin rotar para dejar visible la jugada final)
         if (move && move.gameOver) {
           renderHud(nextGame, false);
           setUiState(UI_STATES.GAME_OVER, 'Finalizada');
@@ -504,36 +1257,18 @@
           return;
         }
 
-        // 3. Regla especial de rotación automática
         const targetFace = move ? move.autoRotateToFace : null;
-
         if (!targetFace) {
-          // Jugada #1: permanece en la vista actual y habilita el siguiente turno de inmediato
           renderHud(nextGame, false);
           setUiState(UI_STATES.IDLE, 'Listo');
-          const prompt = buildTurnPrompt(nextGame, move);
+          const prompt = buildLocalTurnPrompt(nextGame, move);
           showMessage(prompt.text, prompt.variant);
           return;
         }
 
-        // Jugada #2 en adelante: bloquear interacción, breve pausa visual y rotar a la penúltima cara
         renderHud(nextGame, true);
         setUiState(UI_STATES.ANIMATING, 'Rotando cubo...');
-
-        if (move.faceOutcome === 'WON') {
-          const winnerName = nextGame.players[move.faceWinner].name;
-          showMessage(
-            '¡' + winnerName + ' conquistó la cara ' + move.face + ' (+1 punto)! Orientando cubo...',
-            'success'
-          );
-        } else if (move.faceOutcome === 'DRAW') {
-          showMessage(
-            'La cara ' + move.face + ' terminó en empate y quedó bloqueada. Orientando cubo...',
-            'info'
-          );
-        } else {
-          showMessage('Jugada registrada. Orientando el cubo para el siguiente turno...', 'info');
-        }
+        showMessage('Jugada registrada. Orientando el cubo para el siguiente turno...', 'info');
 
         appState.pendingRotateTimer = setTimeout(function () {
           appState.pendingRotateTimer = null;
@@ -545,10 +1280,9 @@
             if (tokenAtCall !== appState.sessionToken) {
               return;
             }
-            // SOLO al concluir la rotación se habilita el siguiente turno
             renderHud(nextGame, false);
             setUiState(UI_STATES.IDLE, 'Listo');
-            const prompt = buildTurnPrompt(nextGame, move);
+            const prompt = buildLocalTurnPrompt(nextGame, move);
             showMessage(prompt.text, prompt.variant);
           });
         }, PRE_ROTATE_BEAT_MS);
@@ -561,11 +1295,9 @@
       }
     }
 
-    /**
-     * Reinicia la partida actual conservando los jugadores.
-     */
-    async function handleResetGame() {
+    async function handleLocalResetGame() {
       if (
+        appState.mode !== MODES.LOCAL ||
         appState.uiState === UI_STATES.SUBMITTING ||
         appState.uiState === UI_STATES.ANIMATING ||
         !appState.game
@@ -577,7 +1309,7 @@
       const nameA = appState.game.players.A.name;
       const nameB = appState.game.players.B.name;
 
-      cancelPendingTimers();
+      stopAllTimers();
       setUiState(UI_STATES.SUBMITTING, 'Reiniciando...');
 
       try {
@@ -591,7 +1323,7 @@
           return;
         }
 
-        await mountAndRenderNewGame(
+        await mountAndRenderLocalGame(
           res.state,
           'Partida reiniciada. Turno de ' + res.state.players.A.name + ' (X).'
         );
@@ -604,40 +1336,104 @@
       }
     }
 
-    /**
-     * Regresa al formulario inicial para cambiar los pseudónimos.
-     */
-    function handleChangePlayers() {
+    function showLocalEntryWithError(mpErrorMsg) {
+      stopAllTimers();
+      appState.sessionToken += 1;
+      appState.mode = MODES.LOCAL;
+      appState.game = null;
+
+      dom.modeBadge.textContent = 'Tricky3D';
+      showOnlyPanel(dom.setupPanel);
+      setUiState(UI_STATES.SETUP, 'Listo');
+
+      if (mpErrorMsg) {
+        switchEntryTab('mp');
+        setErrorBox(dom.mpManualError, mpErrorMsg);
+      } else {
+        switchEntryTab('local');
+        setErrorBox(dom.setupError, '');
+        setErrorBox(dom.mpManualError, '');
+      }
+    }
+
+    function switchEntryTab(tab) {
+      const isLocal = tab === 'local';
+      dom.entryLocalTab.classList.toggle('is-active', isLocal);
+      dom.entryMpTab.classList.toggle('is-active', !isLocal);
+      dom.localSetupSection.classList.toggle('hidden', !isLocal);
+      dom.mpManualSection.classList.toggle('hidden', isLocal);
+    }
+
+    function handleLocalChangePlayers() {
       if (appState.uiState === UI_STATES.SUBMITTING || appState.uiState === UI_STATES.ANIMATING) {
         return;
       }
-
-      cancelPendingTimers();
-      appState.sessionToken += 1;
-
       if (appState.game) {
         dom.playerAInput.value = appState.game.players.A.name;
         dom.playerBInput.value = appState.game.players.B.name;
       }
-
-      appState.game = null;
-      dom.gamePanel.classList.add('hidden');
-      dom.setupPanel.classList.remove('hidden');
-      showMessage('', 'info');
-      showSetupError('');
-      setUiState(UI_STATES.SETUP, 'Listo');
+      showLocalEntryWithError('');
       dom.playerAInput.focus();
     }
 
-    // Eventos UI
-    dom.setupForm.addEventListener('submit', handleStartGame);
-    dom.resetGameBtn.addEventListener('click', handleResetGame);
-    dom.gameoverResetBtn.addEventListener('click', handleResetGame);
-    dom.changePlayersBtn.addEventListener('click', handleChangePlayers);
-    dom.gameoverNewPlayersBtn.addEventListener('click', handleChangePlayers);
+    function handleMpManualSubmit(event) {
+      event.preventDefault();
+      const email = dom.mpEmailInput.value.trim();
+      const alias = dom.mpAliasInput.value.trim();
+      if (!email || email.indexOf('@') === -1) {
+        setErrorBox(dom.mpManualError, 'Ingresa un correo electrónico válido.');
+        return;
+      }
+      if (!alias) {
+        setErrorBox(dom.mpManualError, 'Ingresa tu alias o nombre corto.');
+        return;
+      }
+      setErrorBox(dom.mpManualError, '');
+      enterMultiplayerSession(email, alias, '');
+    }
 
-    // Namespace público controlado (útil para pruebas y futura V2)
+    // -------------------------------------------------------------------------
+    // Enlace de eventos DOM
+    // -------------------------------------------------------------------------
+    dom.entryLocalTab.addEventListener('click', function () {
+      switchEntryTab('local');
+    });
+    dom.entryMpTab.addEventListener('click', function () {
+      switchEntryTab('mp');
+    });
+
+    dom.setupForm.addEventListener('submit', handleLocalStartGame);
+    dom.mpManualForm.addEventListener('submit', handleMpManualSubmit);
+
+    dom.mpRefreshRoomsBtn.addEventListener('click', function () {
+      refreshLobbyRooms(false);
+    });
+    dom.mpCreateRoomBtn.addEventListener('click', handleMpCreateWaitingGame);
+    dom.mpCheckNowBtn.addEventListener('click', checkWaitingRoomStatus);
+    dom.mpCancelWaitBtn.addEventListener('click', handleMpCancelWaiting);
+
+    dom.resetGameBtn.addEventListener('click', handleLocalResetGame);
+    dom.gameoverResetBtn.addEventListener('click', handleLocalResetGame);
+    dom.changePlayersBtn.addEventListener('click', handleLocalChangePlayers);
+    dom.gameoverNewPlayersBtn.addEventListener('click', handleLocalChangePlayers);
+
+    dom.mpSyncNowBtn.addEventListener('click', function () {
+      if (appState.uiState === UI_STATES.WAITING_OPPONENT_TURN) {
+        pollMultiplayerMatchState(appState.sessionToken);
+      }
+    });
+
+    function handleReturnToMpLobby() {
+      enterMultiplayerSession(appState.mpEmail, appState.mpAlias, '');
+    }
+    dom.gameoverMpLobbyBtn.addEventListener('click', handleReturnToMpLobby);
+    dom.mpBackLobbyBtn.addEventListener('click', handleReturnToMpLobby);
+
+    // Exponer API de inspección controlada
     window.RubikTTT = Object.freeze({
+      getMode: function () {
+        return appState.mode;
+      },
       getState: function () {
         return appState.game;
       },
@@ -645,5 +1441,15 @@
         return appState.uiState;
       }
     });
+
+    // -------------------------------------------------------------------------
+    // Arranque inicial automático según parámetros recibidos por URL
+    // -------------------------------------------------------------------------
+    const urlParams = window.TRICKY3D_URL_PARAMS || {};
+    if (urlParams.email) {
+      enterMultiplayerSession(urlParams.email, urlParams.alias, urlParams.gameId);
+    } else {
+      showLocalEntryWithError('');
+    }
   })();
 </script>
