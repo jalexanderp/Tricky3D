@@ -19,11 +19,13 @@
 
     const FACES = ['FRONT', 'BACK', 'TOP', 'BOTTOM', 'LEFT', 'RIGHT'];
     const PRE_ROTATE_BEAT_MS = 300;
+    const AI_THINKING_MIN_MS = 650;  // Pausa natural de "Máquina pensando..."
     const WAITING_POLL_SECONDS = 10; // Timer obligatorio de 10 s en sala de espera y lobby
     const MATCH_POLL_MS = 3000;      // Sincronización ágil durante partida en curso
 
     const MODES = {
       LOCAL: 'LOCAL',
+      AI: 'AI',
       MULTIPLAYER: 'MULTIPLAYER'
     };
 
@@ -33,6 +35,7 @@
       MP_LOBBY: 'MP_LOBBY',
       MP_WAITING: 'MP_WAITING',
       IDLE: 'IDLE',
+      AI_THINKING: 'AI_THINKING',
       WAITING_OPPONENT_TURN: 'WAITING_OPPONENT_TURN',
       SUBMITTING: 'SUBMITTING',
       ANIMATING: 'ANIMATING',
@@ -45,6 +48,10 @@
       game: null,
       cube: null,
       sessionToken: 0,
+
+      // Estado específico vs. Máquina (Versión 2)
+      aiLevel: 'LEVEL_1',
+      aiOrigin: 'SETUP', // 'SETUP' | 'MP_LOBBY' (para volver al lugar correcto)
 
       // Estado específico Multiplayer
       mpEmail: '',
@@ -80,10 +87,15 @@
       setupPanel: document.getElementById('setup-panel'),
       gamePanel: document.getElementById('game-panel'),
 
-      // Lobby Multiplayer
+      // Lobby Multiplayer + elección vs. Máquina
       mpUserAlias: document.getElementById('mp-user-alias'),
       mpUserEmail: document.getElementById('mp-user-email'),
       mpLobbyError: document.getElementById('mp-lobby-error'),
+      mpChoosePvpBtn: document.getElementById('mp-choose-pvp-btn'),
+      mpChooseAiBtn: document.getElementById('mp-choose-ai-btn'),
+      mpRoomsSection: document.getElementById('mp-rooms-section'),
+      mpAiSection: document.getElementById('mp-ai-section'),
+      mpStartAiBtn: document.getElementById('mp-start-ai-btn'),
       mpLobbyCountdown: document.getElementById('mp-lobby-countdown'),
       mpRefreshRoomsBtn: document.getElementById('mp-refresh-rooms-btn'),
       mpWaitingList: document.getElementById('mp-waiting-list'),
@@ -97,16 +109,22 @@
       mpCheckNowBtn: document.getElementById('mp-check-now-btn'),
       mpCancelWaitBtn: document.getElementById('mp-cancel-wait-btn'),
 
-      // Entrada sin parámetros (Local + acceso manual MP)
+      // Entrada sin parámetros (Local + Contra la máquina + acceso manual MP)
       entryLocalTab: document.getElementById('entry-local-tab'),
+      entryAiTab: document.getElementById('entry-ai-tab'),
       entryMpTab: document.getElementById('entry-mp-tab'),
       localSetupSection: document.getElementById('local-setup-section'),
+      aiManualSection: document.getElementById('ai-manual-section'),
       mpManualSection: document.getElementById('mp-manual-section'),
       setupForm: document.getElementById('setup-form'),
       playerAInput: document.getElementById('player-a-input'),
       playerBInput: document.getElementById('player-b-input'),
       setupError: document.getElementById('setup-error'),
       startGameBtn: document.getElementById('start-game-btn'),
+      aiManualForm: document.getElementById('ai-manual-form'),
+      aiPlayerInput: document.getElementById('ai-player-input'),
+      aiManualError: document.getElementById('ai-manual-error'),
+      aiManualStartBtn: document.getElementById('ai-manual-start-btn'),
       mpManualForm: document.getElementById('mp-manual-form'),
       mpEmailInput: document.getElementById('mp-email-input'),
       mpAliasInput: document.getElementById('mp-alias-input'),
@@ -267,12 +285,14 @@
       appState.uiState = nextUiState;
 
       const isSubmitting = nextUiState === UI_STATES.SUBMITTING;
+      const isAiThinking = nextUiState === UI_STATES.AI_THINKING;
       const isAnimating = nextUiState === UI_STATES.ANIMATING;
       const isWaitingOpponent = nextUiState === UI_STATES.WAITING_OPPONENT_TURN;
-      const isLocked = isSubmitting || isAnimating;
+      const isLocked = isSubmitting || isAiThinking || isAnimating;
 
       let defaultLabel = 'Listo';
       if (isSubmitting) defaultLabel = 'Validando...';
+      else if (isAiThinking) defaultLabel = 'Máquina pensando...';
       else if (isAnimating) defaultLabel = 'Rotando cubo...';
       else if (isWaitingOpponent) defaultLabel = 'Esperando rival...';
       else if (nextUiState === UI_STATES.MP_WAITING) defaultLabel = 'Esperando contrincante';
@@ -280,22 +300,29 @@
       else if (nextUiState === UI_STATES.GAME_OVER) defaultLabel = 'Finalizada';
 
       dom.connectionStatus.textContent = statusLabel || defaultLabel;
-      dom.connectionStatus.classList.toggle('is-busy', isSubmitting || nextUiState === UI_STATES.MP_LOADING);
+      dom.connectionStatus.classList.toggle(
+        'is-busy',
+        isSubmitting || isAiThinking || nextUiState === UI_STATES.MP_LOADING
+      );
       dom.connectionStatus.classList.toggle('is-animating', isAnimating);
 
       dom.cubeStateBadge.textContent = isSubmitting
         ? 'Validando'
-        : isAnimating
-          ? 'Rotando (bloqueado)'
-          : isWaitingOpponent
-            ? 'Solo exploración'
-            : nextUiState === UI_STATES.GAME_OVER
-              ? 'Inspección'
-              : 'Tu turno';
-      dom.cubeStateBadge.classList.toggle('is-busy', isSubmitting);
+        : isAiThinking
+          ? 'Máquina pensando...'
+          : isAnimating
+            ? 'Rotando (bloqueado)'
+            : isWaitingOpponent
+              ? 'Solo exploración'
+              : nextUiState === UI_STATES.GAME_OVER
+                ? 'Inspección'
+                : 'Tu turno';
+      dom.cubeStateBadge.classList.toggle('is-busy', isSubmitting || isAiThinking);
       dom.cubeStateBadge.classList.toggle('is-animating', isAnimating);
 
       dom.startGameBtn.disabled = isLocked;
+      dom.aiManualStartBtn.disabled = isLocked;
+      dom.mpStartAiBtn.disabled = isLocked;
       dom.resetGameBtn.disabled = isLocked;
       dom.changePlayersBtn.disabled = isLocked;
       dom.gameoverResetBtn.disabled = isLocked;
@@ -379,9 +406,10 @@
       const playerB = game.players.B;
       const isFinished = game.status === 'FINISHED';
       const isMp = appState.mode === MODES.MULTIPLAYER;
+      const isAi = appState.mode === MODES.AI;
 
       dom.playerAName.textContent =
-        isMp && appState.mpRole === 'A' ? playerA.name + ' (Tú)' : playerA.name;
+        (isMp && appState.mpRole === 'A') || isAi ? playerA.name + ' (Tú)' : playerA.name;
       dom.playerBName.textContent =
         isMp && appState.mpRole === 'B' ? playerB.name + ' (Tú)' : playerB.name;
       dom.playerAScore.textContent = String(playerA.score);
@@ -394,7 +422,8 @@
       if (isFinished) {
         dom.currentTurnDisplay.textContent = 'Partida terminada';
       } else if (hideIncomingTurn) {
-        dom.currentTurnDisplay.textContent = 'Rotando cubo...';
+        dom.currentTurnDisplay.textContent =
+          appState.uiState === UI_STATES.AI_THINKING ? 'Máquina pensando...' : 'Rotando cubo...';
       } else {
         const active = game.players[game.currentPlayer];
         if (isMp) {
@@ -402,6 +431,11 @@
             game.currentPlayer === appState.mpRole
               ? '¡Tu turno! (' + active.symbol + ')'
               : 'Turno de ' + active.name + ' (' + active.symbol + ')';
+        } else if (isAi) {
+          dom.currentTurnDisplay.textContent =
+            game.currentPlayer === 'A'
+              ? '¡Tu turno! (X)'
+              : active.name + ' pensando...';
         } else {
           dom.currentTurnDisplay.textContent = active.name + ' (' + active.symbol + ')';
         }
@@ -409,7 +443,7 @@
 
       dom.moveMetaDisplay.textContent = 'Jugadas: ' + game.history.length;
 
-      // Alternar controles inferiores y barra de contexto según modo Local vs Multiplayer
+      // Alternar controles inferiores y barra de contexto según modo Local / AI / Multiplayer
       dom.mpMatchBar.classList.toggle('hidden', !isMp);
       dom.localControlsBar.classList.toggle('hidden', isMp);
       dom.mpControlsBar.classList.toggle('hidden', !isMp);
@@ -417,6 +451,13 @@
       dom.gameoverNewPlayersBtn.classList.toggle('hidden', isMp);
       dom.gameoverMpLobbyBtn.classList.toggle('hidden', !isMp);
       dom.mpBackLobbyBtn.classList.toggle('hidden', !isMp || !isFinished);
+
+      dom.changePlayersBtn.textContent = isAi
+        ? (appState.aiOrigin === 'MP_LOBBY' ? 'Volver al lobby' : 'Cambiar nivel')
+        : 'Cambiar jugadores';
+      dom.gameoverNewPlayersBtn.textContent = isAi
+        ? (appState.aiOrigin === 'MP_LOBBY' ? 'Volver al lobby' : 'Cambiar nivel')
+        : 'Cambiar jugadores';
 
       if (isMp) {
         dom.mpMatchId.textContent = appState.mpGameId;
@@ -435,6 +476,11 @@
               game.winner === appState.mpRole
                 ? '¡Ganaste la partida! (' + winnerPlayer.symbol + ')'
                 : 'Ganó ' + winnerPlayer.name + ' (' + winnerPlayer.symbol + ')';
+          } else if (isAi) {
+            dom.gameoverTitle.textContent =
+              game.winner === 'A'
+                ? '¡Le ganaste a la máquina! (X)'
+                : 'Ganó ' + winnerPlayer.name + ' (O)';
           } else {
             dom.gameoverTitle.textContent =
               '¡Ganó ' + winnerPlayer.name + ' (' + winnerPlayer.symbol + ')!';
@@ -604,6 +650,15 @@
       }
     }
 
+    function switchLobbyMode(choice) {
+      const showAi = choice === 'ai';
+      dom.mpChoosePvpBtn.classList.toggle('is-selected', !showAi);
+      dom.mpChooseAiBtn.classList.toggle('is-selected', showAi);
+      dom.mpRoomsSection.classList.toggle('hidden', showAi);
+      dom.mpAiSection.classList.toggle('hidden', !showAi);
+      setErrorBox(dom.mpLobbyError, '');
+    }
+
     function showMpLobby(waitingGames) {
       stopAllTimers();
       appState.sessionToken += 1;
@@ -617,6 +672,7 @@
       dom.mpUserAlias.textContent = appState.mpAlias;
       dom.mpUserEmail.textContent = appState.mpEmail;
       setErrorBox(dom.mpLobbyError, '');
+      switchLobbyMode('pvp');
 
       showOnlyPanel(dom.mpLobbyPanel);
       setUiState(UI_STATES.MP_LOBBY, 'En lobby');
@@ -1009,7 +1065,7 @@
     }
 
     // -------------------------------------------------------------------------
-    // MANEJO UNIFICADO DE CLIC EN CELDA DEL CUBO 3D (LOCAL Y MULTIPLAYER)
+    // MANEJO UNIFICADO DE CLIC EN CELDA DEL CUBO 3D (LOCAL, IA Y MULTIPLAYER)
     // -------------------------------------------------------------------------
     async function handleCubeCellSelect(faceId, cellIndex) {
       if (appState.uiState !== UI_STATES.IDLE || !appState.game || !appState.cube) {
@@ -1021,6 +1077,8 @@
 
       if (appState.mode === MODES.MULTIPLAYER) {
         await handleMultiplayerMove(faceId, cellIndex);
+      } else if (appState.mode === MODES.AI) {
+        await handleAiHumanMove(faceId, cellIndex);
       } else {
         await handleLocalMove(faceId, cellIndex);
       }
@@ -1125,6 +1183,224 @@
             }
             renderHud(nextGame, false);
             applyMultiplayerTurnState(nextGame, outcomeText);
+          });
+        }, PRE_ROTATE_BEAT_MS);
+      } catch (err) {
+        if (tokenAtCall !== appState.sessionToken) {
+          return;
+        }
+        setUiState(UI_STATES.IDLE, 'Error');
+        showMessage(err.message, 'error');
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // FLUJO VERSIÓN 2: JUGADOR CONTRA LA MÁQUINA (NIVEL I Y NIVEL II)
+    // -------------------------------------------------------------------------
+    function getSelectedRadioValue(radioName, fallback) {
+      const checked = document.querySelector('input[name="' + radioName + '"]:checked');
+      return checked ? checked.value : fallback;
+    }
+
+    function delayMs(ms) {
+      return new Promise(function (resolve) {
+        setTimeout(resolve, ms);
+      });
+    }
+
+    async function mountAndRenderAiGame(game, welcomeMessage) {
+      stopAllTimers();
+      appState.sessionToken += 1;
+      appState.mode = MODES.AI;
+      appState.game = game;
+      appState.aiLevel = game.aiLevel || appState.aiLevel;
+
+      const levelShort = appState.aiLevel === 'LEVEL_2' ? 'Nivel II' : 'Nivel I';
+      dom.modeBadge.textContent = 'Vs. Máquina · ' + levelShort;
+      dom.cubeHintText.textContent =
+        '¡Es tu turno! Arrastra para explorar las 6 caras y toca una casilla vacía';
+      showOnlyPanel(dom.gamePanel);
+
+      const cube = await ensureCubeReady();
+      cube.resetView();
+      cube.renderState(game);
+
+      renderHud(game, false);
+      renderFacesSummary(game);
+      setUiState(UI_STATES.IDLE, 'Tu turno');
+      showMessage(welcomeMessage, 'info');
+    }
+
+    async function startAiGame(playerName, aiLevel, origin, errorBoxEl) {
+      if (
+        appState.uiState === UI_STATES.SUBMITTING ||
+        appState.uiState === UI_STATES.AI_THINKING ||
+        appState.uiState === UI_STATES.ANIMATING
+      ) {
+        return;
+      }
+
+      const trimmedName = String(playerName || '').trim();
+      if (!trimmedName) {
+        setErrorBox(errorBoxEl, 'Ingresa tu pseudónimo antes de iniciar.');
+        return;
+      }
+
+      appState.aiLevel = aiLevel;
+      appState.aiOrigin = origin;
+      setErrorBox(errorBoxEl, '');
+      showMessage('', 'info');
+      setUiState(UI_STATES.SUBMITTING, 'Iniciando vs. Máquina...');
+
+      try {
+        const res = await callBackend('apiCreateAiGame', trimmedName, aiLevel);
+        if (!res || !res.ok) {
+          setUiState(origin === 'MP_LOBBY' ? UI_STATES.MP_LOBBY : UI_STATES.SETUP, 'Listo');
+          setErrorBox(
+            errorBoxEl,
+            res && res.error ? res.error : 'No fue posible iniciar la partida contra la máquina.'
+          );
+          return;
+        }
+
+        const aiName = res.state.players.B.name;
+        await mountAndRenderAiGame(
+          res.state,
+          'Partida iniciada contra ' + aiName + '. ¡Es tu turno (X)! Elige cualquier cara del cubo.'
+        );
+      } catch (err) {
+        setUiState(origin === 'MP_LOBBY' ? UI_STATES.MP_LOBBY : UI_STATES.SETUP, 'Error');
+        setErrorBox(errorBoxEl, err.message);
+      }
+    }
+
+    /**
+     * Ciclo completo de turno en modo vs. Máquina:
+     * Jugada humana -> validación GAS -> "Máquina pensando..." + apiRequestAiMove ->
+     * renderizado jugada IA -> rotación automática aleatoria -> habilitar siguiente turno humano.
+     */
+    async function handleAiHumanMove(faceId, cellIndex) {
+      const game = appState.game;
+      if (game.currentPlayer !== 'A') {
+        return;
+      }
+
+      const tokenAtCall = appState.sessionToken;
+      setUiState(UI_STATES.SUBMITTING, 'Validando jugada...');
+
+      try {
+        // 1. Registrar jugada del jugador humano (A)
+        const humanRes = await callBackend('apiMakeMove', game.id, 'A', faceId, cellIndex);
+        if (tokenAtCall !== appState.sessionToken) {
+          return;
+        }
+        if (!humanRes) {
+          setUiState(UI_STATES.IDLE, 'Error');
+          showMessage('Respuesta vacía del servidor.', 'error');
+          return;
+        }
+        if (!humanRes.ok) {
+          setUiState(UI_STATES.IDLE, 'Tu turno');
+          showMessage(humanRes.error || 'Movimiento inválido.', 'error');
+          return;
+        }
+
+        const afterHumanGame = humanRes.state;
+        const humanMove = humanRes.moveResult;
+        appState.game = afterHumanGame;
+        appState.cube.renderState(afterHumanGame);
+        renderFacesSummary(afterHumanGame);
+
+        // Si el humano ganó o empató la partida -> finalizar sin rotar
+        if (humanMove && humanMove.gameOver) {
+          renderHud(afterHumanGame, false);
+          setUiState(UI_STATES.GAME_OVER, 'Finalizada');
+          showMessage('Partida finalizada. Puedes rotar el cubo para revisar el resultado.', 'success');
+          return;
+        }
+
+        // 2. Turno de la máquina: indicador "Máquina pensando..." + llamada al backend
+        const aiName = afterHumanGame.players.B.name;
+        setUiState(UI_STATES.AI_THINKING, aiName + ' pensando...');
+        renderHud(afterHumanGame, true);
+
+        let humanOutcomePrefix = '';
+        if (humanMove && humanMove.faceOutcome === 'WON') {
+          humanOutcomePrefix = '¡Conquistaste la cara ' + humanMove.face + ' (+1 punto)! ';
+        } else if (humanMove && humanMove.faceOutcome === 'DRAW') {
+          humanOutcomePrefix = 'Empate en ' + humanMove.face + ' (bloqueada). ';
+        }
+        showMessage(humanOutcomePrefix + aiName + ' está pensando su jugada...', humanOutcomePrefix ? 'success' : 'info');
+
+        const aiResults = await Promise.all([
+          callBackend('apiRequestAiMove', afterHumanGame.id),
+          delayMs(AI_THINKING_MIN_MS)
+        ]);
+        const aiRes = aiResults[0];
+
+        if (tokenAtCall !== appState.sessionToken) {
+          return;
+        }
+        if (!aiRes || !aiRes.ok) {
+          setUiState(UI_STATES.IDLE, 'Error');
+          showMessage(
+            aiRes && aiRes.error ? aiRes.error : 'La máquina no pudo completar su jugada.',
+            'error'
+          );
+          return;
+        }
+
+        const afterAiGame = aiRes.state;
+        const aiMove = aiRes.moveResult;
+        appState.game = afterAiGame;
+
+        // 3. Actualizar cubo 3D y marcador con la jugada de la máquina
+        appState.cube.renderState(afterAiGame);
+        renderFacesSummary(afterAiGame);
+
+        // Si la máquina terminó la partida -> mostrar resultado final sin rotar
+        if (aiMove && aiMove.gameOver) {
+          renderHud(afterAiGame, false);
+          setUiState(UI_STATES.GAME_OVER, 'Finalizada');
+          showMessage('Partida finalizada. Puedes rotar el cubo para inspeccionar el resultado.', 'success');
+          return;
+        }
+
+        // 4. Rotación automática aleatoria tras la jugada de la máquina
+        setUiState(UI_STATES.ANIMATING, 'Rotando cubo...');
+        renderHud(afterAiGame, true);
+
+        let aiOutcomeText = '';
+        if (aiMove && aiMove.faceOutcome === 'WON') {
+          aiOutcomeText = aiName + ' conquistó la cara ' + aiMove.face + ' (+1 punto). ';
+        } else if (aiMove && aiMove.faceOutcome === 'DRAW') {
+          aiOutcomeText = 'La cara ' + aiMove.face + ' quedó empatada y bloqueada. ';
+        }
+
+        showMessage(aiOutcomeText + 'Rotando el cubo para tu siguiente turno...', 'info');
+
+        const randomTargetFace = pickRandomConfusingFace([
+          aiMove ? aiMove.face : null,
+          appState.cube.getFrontFace()
+        ]);
+
+        appState.pendingRotateTimer = setTimeout(function () {
+          appState.pendingRotateTimer = null;
+          if (tokenAtCall !== appState.sessionToken || !appState.cube) {
+            return;
+          }
+
+          appState.cube.rotateCubeToFace(randomTargetFace, function () {
+            if (tokenAtCall !== appState.sessionToken) {
+              return;
+            }
+            renderHud(afterAiGame, false);
+            setUiState(UI_STATES.IDLE, 'Tu turno');
+            showMessage(
+              aiOutcomeText +
+                'La máquina ya jugó. ¡Es tu turno (X)! Explora el cubo para encontrar su jugada.',
+              aiOutcomeText ? 'info' : 'info'
+            );
           });
         }, PRE_ROTATE_BEAT_MS);
       } catch (err) {
@@ -1297,23 +1573,26 @@
 
     async function handleLocalResetGame() {
       if (
-        appState.mode !== MODES.LOCAL ||
+        (appState.mode !== MODES.LOCAL && appState.mode !== MODES.AI) ||
         appState.uiState === UI_STATES.SUBMITTING ||
+        appState.uiState === UI_STATES.AI_THINKING ||
         appState.uiState === UI_STATES.ANIMATING ||
         !appState.game
       ) {
         return;
       }
 
+      const isAiMode = appState.mode === MODES.AI;
       const gameId = appState.game.id;
       const nameA = appState.game.players.A.name;
       const nameB = appState.game.players.B.name;
+      const aiLevel = isAiMode ? appState.aiLevel : null;
 
       stopAllTimers();
       setUiState(UI_STATES.SUBMITTING, 'Reiniciando...');
 
       try {
-        const res = await callBackend('apiResetGame', gameId, nameA, nameB);
+        const res = await callBackend('apiResetGame', gameId, nameA, nameB, aiLevel);
         if (!res || !res.ok) {
           setUiState(
             appState.game.status === 'FINISHED' ? UI_STATES.GAME_OVER : UI_STATES.IDLE,
@@ -1323,10 +1602,17 @@
           return;
         }
 
-        await mountAndRenderLocalGame(
-          res.state,
-          'Partida reiniciada. Turno de ' + res.state.players.A.name + ' (X).'
-        );
+        if (isAiMode) {
+          await mountAndRenderAiGame(
+            res.state,
+            'Partida reiniciada contra ' + res.state.players.B.name + '. ¡Es tu turno (X)!'
+          );
+        } else {
+          await mountAndRenderLocalGame(
+            res.state,
+            'Partida reiniciada. Turno de ' + res.state.players.A.name + ' (X).'
+          );
+        }
       } catch (err) {
         setUiState(
           appState.game.status === 'FINISHED' ? UI_STATES.GAME_OVER : UI_STATES.IDLE,
@@ -1336,7 +1622,7 @@
       }
     }
 
-    function showLocalEntryWithError(mpErrorMsg) {
+    function showLocalEntryWithError(mpErrorMsg, initialTab) {
       stopAllTimers();
       appState.sessionToken += 1;
       appState.mode = MODES.LOCAL;
@@ -1350,30 +1636,62 @@
         switchEntryTab('mp');
         setErrorBox(dom.mpManualError, mpErrorMsg);
       } else {
-        switchEntryTab('local');
+        switchEntryTab(initialTab || 'local');
         setErrorBox(dom.setupError, '');
+        setErrorBox(dom.aiManualError, '');
         setErrorBox(dom.mpManualError, '');
       }
     }
 
     function switchEntryTab(tab) {
       const isLocal = tab === 'local';
+      const isAi = tab === 'ai';
+      const isMp = tab === 'mp';
+
       dom.entryLocalTab.classList.toggle('is-active', isLocal);
-      dom.entryMpTab.classList.toggle('is-active', !isLocal);
+      dom.entryAiTab.classList.toggle('is-active', isAi);
+      dom.entryMpTab.classList.toggle('is-active', isMp);
+
       dom.localSetupSection.classList.toggle('hidden', !isLocal);
-      dom.mpManualSection.classList.toggle('hidden', isLocal);
+      dom.aiManualSection.classList.toggle('hidden', !isAi);
+      dom.mpManualSection.classList.toggle('hidden', !isMp);
     }
 
     function handleLocalChangePlayers() {
-      if (appState.uiState === UI_STATES.SUBMITTING || appState.uiState === UI_STATES.ANIMATING) {
+      if (
+        appState.uiState === UI_STATES.SUBMITTING ||
+        appState.uiState === UI_STATES.AI_THINKING ||
+        appState.uiState === UI_STATES.ANIMATING
+      ) {
         return;
       }
+
+      if (appState.mode === MODES.AI) {
+        if (appState.aiOrigin === 'MP_LOBBY' && appState.mpEmail) {
+          enterMultiplayerSession(appState.mpEmail, appState.mpAlias, '');
+          return;
+        }
+        if (appState.game) {
+          dom.aiPlayerInput.value = appState.game.players.A.name;
+        }
+        showLocalEntryWithError('', 'ai');
+        dom.aiPlayerInput.focus();
+        return;
+      }
+
       if (appState.game) {
         dom.playerAInput.value = appState.game.players.A.name;
         dom.playerBInput.value = appState.game.players.B.name;
       }
-      showLocalEntryWithError('');
+      showLocalEntryWithError('', 'local');
       dom.playerAInput.focus();
+    }
+
+    function handleAiManualSubmit(event) {
+      event.preventDefault();
+      const playerName = dom.aiPlayerInput.value.trim();
+      const aiLevel = getSelectedRadioValue('manual-ai-level', 'LEVEL_1');
+      startAiGame(playerName, aiLevel, 'SETUP', dom.aiManualError);
     }
 
     function handleMpManualSubmit(event) {
@@ -1398,11 +1716,26 @@
     dom.entryLocalTab.addEventListener('click', function () {
       switchEntryTab('local');
     });
+    dom.entryAiTab.addEventListener('click', function () {
+      switchEntryTab('ai');
+    });
     dom.entryMpTab.addEventListener('click', function () {
       switchEntryTab('mp');
     });
 
+    dom.mpChoosePvpBtn.addEventListener('click', function () {
+      switchLobbyMode('pvp');
+    });
+    dom.mpChooseAiBtn.addEventListener('click', function () {
+      switchLobbyMode('ai');
+    });
+    dom.mpStartAiBtn.addEventListener('click', function () {
+      const level = getSelectedRadioValue('mp-ai-level', 'LEVEL_1');
+      startAiGame(appState.mpAlias, level, 'MP_LOBBY', dom.mpLobbyError);
+    });
+
     dom.setupForm.addEventListener('submit', handleLocalStartGame);
+    dom.aiManualForm.addEventListener('submit', handleAiManualSubmit);
     dom.mpManualForm.addEventListener('submit', handleMpManualSubmit);
 
     dom.mpRefreshRoomsBtn.addEventListener('click', function () {

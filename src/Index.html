@@ -52,15 +52,55 @@
             </span>
           </button>
 
-          <button id="mp-choose-ai-btn" type="button" class="mode-choice-card is-disabled" disabled>
+          <button id="mp-choose-ai-btn" type="button" class="mode-choice-card">
             <span class="mode-choice-title">
               Jugar contra la máquina
-              <span class="soon-badge">Próximamente · V2</span>
+              <span class="v2-badge">Nivel I · Nivel II</span>
             </span>
             <span class="mode-choice-desc">
-              Modo de un jugador contra inteligencia artificial (reservado para la Versión 2).
+              Compite contra la IA del cubo eligiendo entre dificultad Nivel I (aleatoria) o Nivel II (táctica).
             </span>
           </button>
+        </div>
+
+        <!-- Selector de dificultad contra la máquina (dentro del lobby URL) -->
+        <div id="mp-ai-section" class="rooms-section hidden">
+          <div class="rooms-header">
+            <div>
+              <h3>Elige el nivel de la máquina</h3>
+              <p class="helper-text compact">
+                Tú juegas con <strong class="sym-x">X</strong> y la máquina con <strong class="sym-o">O</strong>. Esta partida es individual y no se registra en la hoja de partidas online.
+              </p>
+            </div>
+          </div>
+
+          <div class="ai-level-grid" role="radiogroup" aria-label="Nivel de la máquina">
+            <label class="ai-level-card">
+              <input type="radio" name="mp-ai-level" value="LEVEL_1" checked />
+              <div class="ai-level-body">
+                <span class="ai-level-title">Nivel I — Básico</span>
+                <span class="ai-level-desc">
+                  La máquina elige caras y posiciones libres de forma aleatoria.
+                </span>
+              </div>
+            </label>
+
+            <label class="ai-level-card">
+              <input type="radio" name="mp-ai-level" value="LEVEL_2" />
+              <div class="ai-level-body">
+                <span class="ai-level-title">Nivel II — Táctico</span>
+                <span class="ai-level-desc">
+                  Inicio aleatorio, controla el centro (casilla 5), bloquea tus 2 en línea y completa sus propias líneas ganadoras.
+                </span>
+              </div>
+            </label>
+          </div>
+
+          <div class="lobby-footer-actions">
+            <button id="mp-start-ai-btn" type="button" class="btn btn-primary">
+              Iniciar partida contra la máquina
+            </button>
+          </div>
         </div>
 
         <!-- Selector de partidas en espera (múltiples partidas simultáneas) -->
@@ -133,10 +173,13 @@
       <section id="setup-panel" class="card setup-card hidden">
         <div class="entry-tabs" role="tablist" aria-label="Modo de entrada">
           <button id="entry-local-tab" type="button" class="tab-btn is-active">
-            Local (1 dispositivo)
+            Local (1 disp.)
+          </button>
+          <button id="entry-ai-tab" type="button" class="tab-btn">
+            Contra la máquina
           </button>
           <button id="entry-mp-tab" type="button" class="tab-btn">
-            Online (2 dispositivos)
+            Online (2 disp.)
           </button>
         </div>
 
@@ -179,6 +222,58 @@
             <div class="form-actions">
               <button id="start-game-btn" type="submit" class="btn btn-primary">
                 Iniciar partida local
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Acceso directo Contra la Máquina (sin parámetros URL) -->
+        <div id="ai-manual-section" class="hidden">
+          <h2>Jugar contra la máquina</h2>
+          <p class="helper-text">
+            Ingresa tu pseudónimo y elige el nivel de inteligencia artificial (Nivel I o Nivel II).
+          </p>
+
+          <form id="ai-manual-form" novalidate>
+            <div class="field-group">
+              <label for="ai-player-input">Tu pseudónimo <span class="sym-x">(X)</span></label>
+              <input
+                id="ai-player-input"
+                type="text"
+                maxlength="24"
+                placeholder="Ej. Ana"
+                autocomplete="off"
+                required
+              />
+            </div>
+
+            <div class="ai-level-grid ai-level-grid-spaced" role="radiogroup" aria-label="Nivel de la máquina">
+              <label class="ai-level-card">
+                <input type="radio" name="manual-ai-level" value="LEVEL_1" checked />
+                <div class="ai-level-body">
+                  <span class="ai-level-title">Nivel I — Básico</span>
+                  <span class="ai-level-desc">
+                    Elige una cara y una casilla libre al azar en cada turno.
+                  </span>
+                </div>
+              </label>
+
+              <label class="ai-level-card">
+                <input type="radio" name="manual-ai-level" value="LEVEL_2" />
+                <div class="ai-level-body">
+                  <span class="ai-level-title">Nivel II — Táctico</span>
+                  <span class="ai-level-desc">
+                    Defensa aleatoria inicial, prioriza el centro (casilla 5), bloquea 2 en línea y gana si tiene 2 en línea.
+                  </span>
+                </div>
+              </label>
+            </div>
+
+            <div id="ai-manual-error" class="inline-error hidden" role="alert"></div>
+
+            <div class="form-actions">
+              <button id="ai-manual-start-btn" type="submit" class="btn btn-primary">
+                Iniciar contra la máquina
               </button>
             </div>
           </form>

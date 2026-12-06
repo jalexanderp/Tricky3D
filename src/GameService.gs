@@ -1,13 +1,15 @@
 /**
  * GameService.gs
- * Capa de coordinación entre el FrontEnd (google.script.run), StateStore y GameEngine.
+ * Capa de coordinación entre el FrontEnd (google.script.run), StateStore, GameEngine y AiEngine.
  *
- * Todas las funciones api* retornan un objeto plano serializable:
- * { ok: boolean, state: Object|null, moveResult?: Object|null, errorCode: string|null, error: string|null }
+ * - Partidas locales (2 humanos en 1 dispositivo) y partidas vs. Máquina (Nivel I / Nivel II)
+ *   se almacenan únicamente en StateStore (CacheService temporal), sin tocar Google Sheets.
+ * - Todas las funciones api* retornan un objeto plano serializable:
+ *   { ok: boolean, state: Object|null, moveResult?: Object|null, errorCode: string|null, error: string|null }
  */
 
 /**
- * Crea una nueva partida, la almacena en StateStore y retorna su estado inicial.
+ * Crea una nueva partida local (2 jugadores humanos), la almacena en StateStore y retorna su estado inicial.
  * @param {string} playerAName
  * @param {string} playerBName
  * @returns {Object}
@@ -34,7 +36,44 @@ function apiCreateGame(playerAName, playerBName) {
 }
 
 /**
- * Obtiene el estado actual de una partida existente.
+ * Crea una nueva partida de un jugador humano (A / X) contra la Máquina (B / O)
+ * en Nivel I o Nivel II. No escribe en Google Sheets (usa únicamente StateStore).
+ *
+ * @param {string} playerAName
+ * @param {string} aiLevel - 'LEVEL_1' | 'LEVEL_2'
+ * @returns {Object}
+ */
+function apiCreateAiGame(playerAName, aiLevel) {
+  try {
+    const normalizedLevel = AiEngine.normalizeLevel(aiLevel);
+    const aiName = AiEngine.getDisplayName(normalizedLevel);
+
+    const gameState = GameEngine.createGame(playerAName, aiName, {
+      playerAType: GameEngine.PLAYER_TYPES.HUMAN,
+      playerBType: GameEngine.PLAYER_TYPES.AI
+    });
+    gameState.aiLevel = normalizedLevel;
+
+    StateStore.save(gameState);
+
+    return {
+      ok: true,
+      errorCode: null,
+      error: null,
+      state: GameEngine.getGameState(gameState)
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      errorCode: 'CREATE_AI_GAME_ERROR',
+      error: err && err.message ? err.message : 'No fue posible iniciar la partida contra la máquina.',
+      state: null
+    };
+  }
+}
+
+/**
+ * Obtiene el estado actual de una partida existente en StateStore.
  * @param {string} gameId
  * @returns {Object}
  */
@@ -67,7 +106,7 @@ function apiGetGameState(gameId) {
 }
 
 /**
- * Valida y registra una jugada para una partida activa.
+ * Valida y registra una jugada para una partida activa (Local o turno humano en vs. Máquina).
  * @param {string} gameId
  * @param {'A'|'B'} playerId
  * @param {string} faceId
@@ -89,6 +128,9 @@ function apiMakeMove(gameId, playerId, faceId, cellIndex) {
 
     const result = GameEngine.makeMove(storedState, playerId, faceId, cellIndex);
     if (result.ok) {
+      if (storedState.aiLevel) {
+        result.state.aiLevel = storedState.aiLevel;
+      }
       StateStore.save(result.state);
     }
 
@@ -105,13 +147,84 @@ function apiMakeMove(gameId, playerId, faceId, cellIndex) {
 }
 
 /**
- * Reinicia una partida existente manteniendo el gameId y los jugadores (o actualizando nombres).
+ * Calcula y ejecuta la jugada de la Máquina utilizando AiEngine y el mismo motor GameEngine.makeMove().
+ * @param {string} gameId
+ * @returns {Object}
+ */
+function apiRequestAiMove(gameId) {
+  try {
+    const storedState = StateStore.load(gameId);
+    if (!storedState) {
+      return {
+        ok: false,
+        errorCode: 'GAME_NOT_FOUND',
+        error: 'La partida no existe o expiró. Inicia una nueva partida.',
+        state: null,
+        moveResult: null
+      };
+    }
+
+    if (storedState.status !== GameEngine.GAME_STATUS.PLAYING) {
+      return {
+        ok: false,
+        errorCode: 'GAME_FINISHED',
+        error: 'La partida ya finalizó.',
+        state: GameEngine.getGameState(storedState),
+        moveResult: null
+      };
+    }
+
+    const activePlayerId = storedState.currentPlayer;
+    const activePlayer = storedState.players[activePlayerId];
+    if (!activePlayer || activePlayer.type !== GameEngine.PLAYER_TYPES.AI) {
+      return {
+        ok: false,
+        errorCode: 'NOT_AI_TURN',
+        error: 'No es el turno de la máquina.',
+        state: GameEngine.getGameState(storedState),
+        moveResult: null
+      };
+    }
+
+    const aiLevel = storedState.aiLevel || AiEngine.LEVELS.LEVEL_1;
+    const decision = AiEngine.chooseMove(storedState, activePlayerId, aiLevel);
+    const result = GameEngine.makeMove(storedState, activePlayerId, decision.face, decision.cell);
+
+    if (!result.ok) {
+      return result;
+    }
+
+    result.state.aiLevel = aiLevel;
+    StateStore.save(result.state);
+
+    return {
+      ok: true,
+      errorCode: null,
+      error: null,
+      state: GameEngine.getGameState(result.state),
+      moveResult: result.moveResult,
+      aiDecision: decision
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      errorCode: 'AI_MOVE_ERROR',
+      error: err && err.message ? err.message : 'Error al calcular la jugada de la máquina.',
+      state: null,
+      moveResult: null
+    };
+  }
+}
+
+/**
+ * Reinicia una partida existente (Local o vs. Máquina) manteniendo gameId, jugadores y nivel IA.
  * @param {string} gameId
  * @param {string} [playerAName]
  * @param {string} [playerBName]
+ * @param {string} [aiLevel]
  * @returns {Object}
  */
-function apiResetGame(gameId, playerAName, playerBName) {
+function apiResetGame(gameId, playerAName, playerBName, aiLevel) {
   try {
     const storedState = StateStore.load(gameId);
     if (!storedState && (!playerAName || !playerBName)) {
@@ -123,15 +236,21 @@ function apiResetGame(gameId, playerAName, playerBName) {
       };
     }
 
+    const effectiveAiLevel = aiLevel || (storedState && storedState.aiLevel) || null;
     const resetOptions = { keepId: true };
     if (playerAName !== undefined && playerAName !== null) {
       resetOptions.playerAName = playerAName;
     }
-    if (playerBName !== undefined && playerBName !== null) {
+    if (effectiveAiLevel) {
+      resetOptions.playerBName = AiEngine.getDisplayName(effectiveAiLevel);
+    } else if (playerBName !== undefined && playerBName !== null) {
       resetOptions.playerBName = playerBName;
     }
 
     const newState = GameEngine.resetGame(storedState, resetOptions);
+    if (effectiveAiLevel) {
+      newState.aiLevel = AiEngine.normalizeLevel(effectiveAiLevel);
+    }
     StateStore.save(newState);
 
     return {
