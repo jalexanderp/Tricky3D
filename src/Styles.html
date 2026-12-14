@@ -86,6 +86,34 @@
     color: var(--text-muted);
   }
 
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .sound-toggle-btn {
+    font-size: 0.8rem;
+    font-weight: 600;
+    padding: 5px 11px;
+    border-radius: 999px;
+    background: #ffffff;
+    border: 1px solid var(--border-subtle);
+    color: var(--text-main);
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+
+  .sound-toggle-btn:hover {
+    background: #f9fafb;
+  }
+
+  .sound-toggle-btn.is-muted {
+    background: #f1f5f9;
+    color: var(--text-muted);
+  }
+
   .status-pill.is-busy {
     background: var(--color-info-bg);
     border-color: var(--color-info-border);

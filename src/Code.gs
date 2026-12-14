@@ -2,14 +2,14 @@
  * Code.gs
  * Punto de entrada de la Web App de Google Apps Script para Rubik Tic-Tac-Toe 3D (Tricky3D).
  *
- * Soporta parámetros por URL para modo Multiplayer idempotente:
- *   ?email=ana@gmail.com&alias=Ana
- *   ?email=ana@gmail.com&alias=Ana&gameId=2026120601
- * También acepta alias comunes: correo, nombre, name, player, idJuego, id.
+ * - Lee el parámetro SOLO_URL desde la hoja "config" de Google Sheets (ConfigStore).
+ * - Lee parámetros de URL para modo Multiplayer / Vs. Máquina:
+ *     ?email=ana@gmail.com&alias=Ana
+ *     ?email=ana@gmail.com&alias=Ana&gameId=2026120601
  */
 
 /**
- * Sirve la interfaz principal de la aplicación web inyectando los parámetros de URL.
+ * Sirve la interfaz principal inyectando los parámetros URL y la configuración de la hoja "config".
  * @param {GoogleAppsScript.Events.DoGet} e
  * @returns {GoogleAppsScript.HTML.HtmlOutput}
  */
@@ -21,9 +21,23 @@ function doGet(e) {
     gameId: String(params.gameId || params.idJuego || params.id || '').trim()
   };
 
+  let appConfig = { urlOnlyMode: false };
+  try {
+    const cfg = ConfigStore.getAppConfig();
+    appConfig = {
+      urlOnlyMode: Boolean(cfg.urlOnlyMode)
+    };
+  } catch (err) {
+    appConfig = {
+      urlOnlyMode: false,
+      configWarning: err && err.message ? err.message : 'No se pudo leer la hoja config.'
+    };
+  }
+
   const template = HtmlService.createTemplateFromFile('Index');
   // Escapar '<' para prevenir inyección dentro de etiqueta <script>
   template.initialParamsJson = JSON.stringify(initialParams).replace(/</g, '\\u003c');
+  template.appConfigJson = JSON.stringify(appConfig).replace(/</g, '\\u003c');
 
   return template
     .evaluate()

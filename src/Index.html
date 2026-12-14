@@ -13,8 +13,36 @@
           <h1>Rubik Tic-Tac-Toe 3D</h1>
           <span id="mode-badge" class="stage-badge">Tricky3D</span>
         </div>
-        <div id="connection-status" class="status-pill" aria-live="polite">Listo</div>
+        <div class="header-actions">
+          <button
+            id="sound-toggle-btn"
+            type="button"
+            class="sound-toggle-btn"
+            aria-label="Activar o silenciar sonidos"
+            title="Activar o silenciar sonidos"
+          >
+            🔊 Sonido
+          </button>
+          <div id="connection-status" class="status-pill" aria-live="polite">Listo</div>
+        </div>
       </header>
+
+      <!-- =================================================================== -->
+      <!-- PANTALLA DE ACCESO EXCLUSIVO POR URL (CUANDO SOLO_URL = 1)          -->
+      <!-- =================================================================== -->
+      <section id="url-only-panel" class="card center-card hidden">
+        <span class="stage-badge">Acceso restringido por configuración</span>
+        <h2 id="url-only-title">Ingreso exclusivo mediante enlace autorizado</h2>
+        <p id="url-only-detail" class="helper-text">
+          Esta aplicación está configurada (<code>SOLO_URL = 1</code>) para ejecutarse únicamente con los parámetros enviados por URL desde la aplicación de acceso.
+        </p>
+        <div id="url-only-error" class="inline-error hidden" role="alert"></div>
+        <div class="waiting-actions">
+          <button id="url-only-retry-btn" type="button" class="btn btn-secondary hidden">
+            Reintentar conexión
+          </button>
+        </div>
+      </section>
 
       <!-- =================================================================== -->
       <!-- PANTALLA DE CARGA INICIAL (CUANDO LLEGAN PARÁMETROS URL)            -->
@@ -418,7 +446,9 @@
 
     <script>
       window.TRICKY3D_URL_PARAMS = <?!= initialParamsJson ?>;
+      window.TRICKY3D_CONFIG = <?!= appConfigJson ?>;
     </script>
+    <?!= include('SoundEngine.js'); ?>
     <?!= include('Cube3D.js'); ?>
     <?!= include('Game.js'); ?>
   </body>

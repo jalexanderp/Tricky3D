@@ -16,6 +16,15 @@
  */
 function apiCreateGame(playerAName, playerBName) {
   try {
+    if (typeof ConfigStore !== 'undefined' && ConfigStore.isUrlOnlyMode()) {
+      return {
+        ok: false,
+        errorCode: 'URL_ONLY_MODE',
+        error: 'El ingreso manual está deshabilitado. Debes acceder mediante los parámetros de la URL.',
+        state: null
+      };
+    }
+
     const gameState = GameEngine.createGame(playerAName, playerBName);
     StateStore.save(gameState);
 
