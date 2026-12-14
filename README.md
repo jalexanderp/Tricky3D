@@ -28,7 +28,23 @@ Parámetros soportados por `doGet(e)`:
 * `alias` *(alias: `nombre`, `name`, `player`)* — Nombre corto visible en pantalla.
 * `gameId` *(opcional; alias: `idJuego`, `id`)* — Reconecta a una partida específica si pertenece al jugador.
 
-Si el usuario recarga la página, `apiMpCheckSession` detecta automáticamente si ya tiene una partida **`En curso`** o una sala propia **`No iniciado`** y lo reconecta sin crear duplicados. Si la URL se abre sin parámetros, permite elegir entre **Local**, **Contra la máquina** u **Online**.
+Si el usuario recarga la página, `apiMpCheckSession` detecta automáticamente si ya tiene una partida **`En curso`** o una sala propia **`No iniciado`** y lo reconecta sin crear duplicados.
+
+### Control de acceso exclusivo por URL (hoja `config`)
+
+En el mismo Google Sheet existe la pestaña **`config`** (creada automáticamente si no existe) con las columnas `Parametro | Valor | Descripcion`:
+
+* **`SOLO_URL = 1`** *(por defecto)*: restringe el acceso exclusivamente a usuarios que lleguen mediante parámetros URL (oculta todos los formularios manuales y bloquea `apiCreateGame` en el backend).
+* **`SOLO_URL = 0`** *(o distinto de `1`)*: habilita también el ingreso manual desde la interfaz (**Local**, **Contra la máquina** y **Online**).
+
+---
+
+## Efectos de sonido
+
+Implementados en `src/SoundEngine.js.html` mediante **Web Audio API** nativa (sin archivos externos ni dependencias CORS), con botón de silenciar (`🔊 Sonido` / `🔇 Silencio`) en el encabezado:
+* **Cambio de turno**
+* **Conquista de cara**
+* **Conquista del juego** *(y cadencia neutra en caso de empate)*
 
 ---
 
@@ -52,7 +68,8 @@ Si el usuario recarga la página, `apiMpCheckSession` detecta automáticamente s
 
 | Archivo | Responsabilidad |
 |---|---|
-| `Code.gs` | `doGet(e)` con lectura de parámetros URL e `include()` para plantillas HTML. |
+| `Code.gs` | `doGet(e)` con lectura de parámetros URL, configuración `config` e `include()` para plantillas HTML. |
+| `ConfigStore.gs` | Lee/inicializa el parámetro `SOLO_URL` en la hoja `config` de Google Sheets. |
 | `GameEngine.gs` | Motor lógico puro e independiente de GAS y Three.js (reglas, validaciones, 8 líneas ganadoras, victoria matemática anticipada). |
 | `StateStore.gs` | Persistencia temporal (`CacheService`) para modo Local y modo vs. Máquina. |
 | `AiEngine.gs` | Motor de inteligencia artificial desacoplado (Nivel I y Nivel II). |
@@ -60,9 +77,10 @@ Si el usuario recarga la página, `apiMpCheckSession` detecta automáticamente s
 | `MoveCodec.gs` | Traductor entre códigos compactos de Sheets (`AFR5`) y coordenadas del motor (`FRONT`, índice `4`). |
 | `SheetStore.gs` | Persistencia *event-sourced* en la hoja `Jugadas` con `LockService` y espejo rápido en `CacheService`. |
 | `MultiplayerService.gs` | Fachada `google.script.run` para lobby multi-sala y sincronización (`apiMp*`). |
+| `SoundEngine.js.html` | Efectos de sonido sintetizados con Web Audio API (cambio de turno, conquista de cara y conquista del juego). |
 | `Cube3D.js.html` | Módulo Three.js: cubo 3D de color base uniforme, 54 celdas por raycasting, símbolos 3D `X`/`O`, rotación manual por cuaterniones y `rotateCubeToFace()` con SLERP. |
 | `Index.html`, `Styles.html`, `Game.js.html` | Interfaz web responsive y controlador unificado (Local, Multiplayer y vs. Máquina). |
-| `GameEngineTests.gs`, `MultiplayerTests.gs`, `AiEngineTests.gs` | Suites de pruebas automatizadas (`30` pruebas en total) ejecutables en el editor de Apps Script. |
+| `GameEngineTests.gs`, `MultiplayerTests.gs`, `AiEngineTests.gs`, `ConfigTests.gs` | Suites de pruebas automatizadas (`35` pruebas en total) ejecutables en el editor de Apps Script. |
 
 ---
 
@@ -72,7 +90,8 @@ Si el usuario recarga la página, `apiMpCheckSession` detecta automáticamente s
   * `runAllStage1Tests()` — 12 pruebas del motor lógico.
   * `runMultiplayerStageM1Tests()` — 10 pruebas en memoria de Sheets/Lobby (no modifica datos reales).
   * `runAiStageV2Tests()` — 8 pruebas de Nivel I y Nivel II.
-  * `testRealSheetConnectionAndAuthorize()` — verifica conexión OAuth y encabezados en la hoja `Jugadas`.
+  * `runConfigAndUrlModeTests()` — 5 pruebas de la hoja `config` y bloqueo `SOLO_URL`.
+  * `testRealSheetConnectionAndAuthorize()` / `initializeRealConfigSheet()` — verifican conexión OAuth y encabezados en las hojas `Jugadas` y `config`.
 * **Despliegue CLI:**
   ```bash
   clasp push --force
