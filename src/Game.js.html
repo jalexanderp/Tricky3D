@@ -73,12 +73,21 @@
       matchPollInFlight: false
     };
 
+    const appConfig = window.TRICKY3D_CONFIG || { urlOnlyMode: false };
+    const isUrlOnlyMode = Boolean(appConfig.urlOnlyMode);
+
     // Referencias DOM
     const dom = {
       modeBadge: document.getElementById('mode-badge'),
+      soundToggleBtn: document.getElementById('sound-toggle-btn'),
       connectionStatus: document.getElementById('connection-status'),
 
       // Paneles principales
+      urlOnlyPanel: document.getElementById('url-only-panel'),
+      urlOnlyTitle: document.getElementById('url-only-title'),
+      urlOnlyDetail: document.getElementById('url-only-detail'),
+      urlOnlyError: document.getElementById('url-only-error'),
+      urlOnlyRetryBtn: document.getElementById('url-only-retry-btn'),
       mpLoadingPanel: document.getElementById('mp-loading-panel'),
       mpLoadingTitle: document.getElementById('mp-loading-title'),
       mpLoadingDetail: document.getElementById('mp-loading-detail'),
@@ -195,6 +204,7 @@
 
     function showOnlyPanel(panelEl) {
       const panels = [
+        dom.urlOnlyPanel,
         dom.mpLoadingPanel,
         dom.mpLobbyPanel,
         dom.mpWaitingPanel,
@@ -204,6 +214,68 @@
       for (let i = 0; i < panels.length; i++) {
         panels[i].classList.toggle('hidden', panels[i] !== panelEl);
       }
+    }
+
+    // Helpers de sonido (Web Audio API vía SoundEngine.js.html)
+    function updateSoundButtonUi() {
+      if (!dom.soundToggleBtn || !window.RubikSound) {
+        return;
+      }
+      const muted = window.RubikSound.isMuted();
+      dom.soundToggleBtn.textContent = muted ? '🔇 Silencio' : '🔊 Sonido';
+      dom.soundToggleBtn.classList.toggle('is-muted', muted);
+      dom.soundToggleBtn.setAttribute('aria-pressed', muted ? 'true' : 'false');
+    }
+
+    function playSoundTurnChange() {
+      if (window.RubikSound) {
+        window.RubikSound.playTurnChange();
+      }
+    }
+
+    function playSoundFaceConquered() {
+      if (window.RubikSound) {
+        window.RubikSound.playFaceConquered();
+      }
+    }
+
+    function playSoundGameFinished(game) {
+      if (!window.RubikSound || !game) {
+        return;
+      }
+      if (game.winner === 'DRAW') {
+        window.RubikSound.playGameDraw();
+      } else {
+        window.RubikSound.playGameConquered();
+      }
+    }
+
+    function countWonFaces(game) {
+      if (!game || !game.faceStatus) {
+        return 0;
+      }
+      let won = 0;
+      for (let i = 0; i < FACES.length; i++) {
+        if (game.faceStatus[FACES[i]] === 'WON') {
+          won += 1;
+        }
+      }
+      return won;
+    }
+
+    /**
+     * Muestra la pantalla de bloqueo cuando SOLO_URL = 1 y faltan parámetros URL o hubo un error.
+     */
+    function showUrlOnlyGate(errorMessage, allowRetry) {
+      stopAllTimers();
+      appState.sessionToken += 1;
+      appState.game = null;
+
+      dom.modeBadge.textContent = 'Tricky3D';
+      showOnlyPanel(dom.urlOnlyPanel);
+      setUiState(UI_STATES.SETUP, 'Listo');
+      setErrorBox(dom.urlOnlyError, errorMessage || '');
+      dom.urlOnlyRetryBtn.classList.toggle('hidden', !allowRetry);
     }
 
     function setErrorBox(el, message) {
@@ -1015,6 +1087,9 @@
 
         // ¿Hubo una nueva jugada del contrincante?
         if (serverMatch.moveCount > appState.mpLastKnownMoveCount) {
+          const prevWonFaces = countWonFaces(appState.game);
+          const nextWonFaces = countWonFaces(serverGame);
+
           appState.mpLastKnownMoveCount = serverMatch.moveCount;
           appState.game = serverGame;
 
@@ -1023,9 +1098,14 @@
 
           // Si la jugada del rival terminó la partida, no rotar para dejar visible el desenlace
           if (serverGame.status === 'FINISHED' || serverMatch.sheetStatus === 'Terminado') {
+            playSoundGameFinished(serverGame);
             renderHud(serverGame, false);
             applyMultiplayerTurnState(serverGame, null);
             return;
+          }
+
+          if (nextWonFaces > prevWonFaces) {
+            playSoundFaceConquered();
           }
 
           // Rotación aleatoria al recibir la jugada del rival (para confundir y forzar observación)
@@ -1046,6 +1126,9 @@
             }
             renderHud(serverGame, false);
             applyMultiplayerTurnState(serverGame, null);
+            if (serverGame.currentPlayer === appState.mpRole) {
+              playSoundTurnChange();
+            }
           });
           return;
         }
@@ -1144,6 +1227,7 @@
 
         // 2. Si terminó la partida, dejar visible el estado final sin rotar
         if (move && move.gameOver) {
+          playSoundGameFinished(nextGame);
           renderHud(nextGame, false);
           applyMultiplayerTurnState(nextGame, null);
           return;
@@ -1152,6 +1236,7 @@
         // 3. Rotación aleatoria visible también para quien acaba de jugar
         let outcomeText = '';
         if (move && move.faceOutcome === 'WON') {
+          playSoundFaceConquered();
           outcomeText = '¡Conquistaste la cara ' + move.face + ' (+1 punto)!';
         } else if (move && move.faceOutcome === 'DRAW') {
           outcomeText = 'La cara ' + move.face + ' terminó en empate y quedó bloqueada.';
@@ -1183,6 +1268,9 @@
             }
             renderHud(nextGame, false);
             applyMultiplayerTurnState(nextGame, outcomeText);
+            if (!move || move.faceOutcome !== 'WON') {
+              playSoundTurnChange();
+            }
           });
         }, PRE_ROTATE_BEAT_MS);
       } catch (err) {
@@ -1313,6 +1401,7 @@
 
         // Si el humano ganó o empató la partida -> finalizar sin rotar
         if (humanMove && humanMove.gameOver) {
+          playSoundGameFinished(afterHumanGame);
           renderHud(afterHumanGame, false);
           setUiState(UI_STATES.GAME_OVER, 'Finalizada');
           showMessage('Partida finalizada. Puedes rotar el cubo para revisar el resultado.', 'success');
@@ -1326,9 +1415,12 @@
 
         let humanOutcomePrefix = '';
         if (humanMove && humanMove.faceOutcome === 'WON') {
+          playSoundFaceConquered();
           humanOutcomePrefix = '¡Conquistaste la cara ' + humanMove.face + ' (+1 punto)! ';
         } else if (humanMove && humanMove.faceOutcome === 'DRAW') {
           humanOutcomePrefix = 'Empate en ' + humanMove.face + ' (bloqueada). ';
+        } else {
+          playSoundTurnChange();
         }
         showMessage(humanOutcomePrefix + aiName + ' está pensando su jugada...', humanOutcomePrefix ? 'success' : 'info');
 
@@ -1360,6 +1452,7 @@
 
         // Si la máquina terminó la partida -> mostrar resultado final sin rotar
         if (aiMove && aiMove.gameOver) {
+          playSoundGameFinished(afterAiGame);
           renderHud(afterAiGame, false);
           setUiState(UI_STATES.GAME_OVER, 'Finalizada');
           showMessage('Partida finalizada. Puedes rotar el cubo para inspeccionar el resultado.', 'success');
@@ -1372,6 +1465,7 @@
 
         let aiOutcomeText = '';
         if (aiMove && aiMove.faceOutcome === 'WON') {
+          playSoundFaceConquered();
           aiOutcomeText = aiName + ' conquistó la cara ' + aiMove.face + ' (+1 punto). ';
         } else if (aiMove && aiMove.faceOutcome === 'DRAW') {
           aiOutcomeText = 'La cara ' + aiMove.face + ' quedó empatada y bloqueada. ';
@@ -1396,10 +1490,11 @@
             }
             renderHud(afterAiGame, false);
             setUiState(UI_STATES.IDLE, 'Tu turno');
+            playSoundTurnChange();
             showMessage(
               aiOutcomeText +
                 'La máquina ya jugó. ¡Es tu turno (X)! Explora el cubo para encontrar su jugada.',
-              aiOutcomeText ? 'info' : 'info'
+              'info'
             );
           });
         }, PRE_ROTATE_BEAT_MS);
@@ -1527,16 +1622,24 @@
         renderFacesSummary(nextGame);
 
         if (move && move.gameOver) {
+          playSoundGameFinished(nextGame);
           renderHud(nextGame, false);
           setUiState(UI_STATES.GAME_OVER, 'Finalizada');
           showMessage('Partida finalizada. Puedes rotar el cubo para revisar el resultado final.', 'success');
           return;
         }
 
+        if (move && move.faceOutcome === 'WON') {
+          playSoundFaceConquered();
+        }
+
         const targetFace = move ? move.autoRotateToFace : null;
         if (!targetFace) {
           renderHud(nextGame, false);
           setUiState(UI_STATES.IDLE, 'Listo');
+          if (!move || move.faceOutcome !== 'WON') {
+            playSoundTurnChange();
+          }
           const prompt = buildLocalTurnPrompt(nextGame, move);
           showMessage(prompt.text, prompt.variant);
           return;
@@ -1558,6 +1661,9 @@
             }
             renderHud(nextGame, false);
             setUiState(UI_STATES.IDLE, 'Listo');
+            if (!move || move.faceOutcome !== 'WON') {
+              playSoundTurnChange();
+            }
             const prompt = buildLocalTurnPrompt(nextGame, move);
             showMessage(prompt.text, prompt.variant);
           });
@@ -1623,6 +1729,13 @@
     }
 
     function showLocalEntryWithError(mpErrorMsg, initialTab) {
+      // Si SOLO_URL = 1, nunca mostrar formularios de ingreso manual en la interfaz
+      if (isUrlOnlyMode) {
+        const hasUrlEmail = Boolean(window.TRICKY3D_URL_PARAMS && window.TRICKY3D_URL_PARAMS.email);
+        showUrlOnlyGate(mpErrorMsg || '', hasUrlEmail);
+        return;
+      }
+
       stopAllTimers();
       appState.sessionToken += 1;
       appState.mode = MODES.LOCAL;
@@ -1762,6 +1875,25 @@
     dom.gameoverMpLobbyBtn.addEventListener('click', handleReturnToMpLobby);
     dom.mpBackLobbyBtn.addEventListener('click', handleReturnToMpLobby);
 
+    if (dom.soundToggleBtn) {
+      updateSoundButtonUi();
+      dom.soundToggleBtn.addEventListener('click', function () {
+        if (window.RubikSound) {
+          window.RubikSound.toggleMute();
+          updateSoundButtonUi();
+        }
+      });
+    }
+
+    if (dom.urlOnlyRetryBtn) {
+      dom.urlOnlyRetryBtn.addEventListener('click', function () {
+        const params = window.TRICKY3D_URL_PARAMS || {};
+        if (params.email) {
+          enterMultiplayerSession(params.email, params.alias, params.gameId);
+        }
+      });
+    }
+
     // Exponer API de inspección controlada
     window.RubikTTT = Object.freeze({
       getMode: function () {
@@ -1772,15 +1904,20 @@
       },
       getUiState: function () {
         return appState.uiState;
+      },
+      isUrlOnlyMode: function () {
+        return isUrlOnlyMode;
       }
     });
 
     // -------------------------------------------------------------------------
-    // Arranque inicial automático según parámetros recibidos por URL
+    // Arranque inicial automático según hoja config (SOLO_URL) y parámetros URL
     // -------------------------------------------------------------------------
     const urlParams = window.TRICKY3D_URL_PARAMS || {};
     if (urlParams.email) {
       enterMultiplayerSession(urlParams.email, urlParams.alias, urlParams.gameId);
+    } else if (isUrlOnlyMode) {
+      showUrlOnlyGate('', false);
     } else {
       showLocalEntryWithError('');
     }

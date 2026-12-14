@@ -1,0 +1,197 @@
+<script>
+  /**
+   * SoundEngine.js.html
+   * Motor de efectos de sonido sintetizados mediante Web Audio API nativa.
+   *
+   * - Cero archivos externos (sin dependencias ni problemas de CORS en Google Apps Script).
+   * - Desbloquea automáticamente el AudioContext en la primera interacción del usuario.
+   * - Efectos incluidos:
+   *     * playTurnChange()    -> Cambio de turno (doble tono breve y suave)
+   *     * playFaceConquered() -> Conquista de una cara (arpegio ascendente de 3 notas)
+   *     * playGameConquered() -> Conquista del juego (fanfarria triunfal con acorde final)
+   *     * playGameDraw()      -> Empate final (cadencia neutra suave)
+   */
+  (function () {
+    'use strict';
+
+    const STORAGE_KEY = 'tricky3d_sound_muted';
+    let audioCtx = null;
+    let isMuted = loadMutedPreference();
+
+    function loadMutedPreference() {
+      try {
+        return window.localStorage && window.localStorage.getItem(STORAGE_KEY) === '1';
+      } catch (err) {
+        return false;
+      }
+    }
+
+    function saveMutedPreference(muted) {
+      try {
+        if (window.localStorage) {
+          window.localStorage.setItem(STORAGE_KEY, muted ? '1' : '0');
+        }
+      } catch (err) {
+        // Ignorar en entornos donde localStorage esté restringido
+      }
+    }
+
+    function getContext() {
+      if (audioCtx) {
+        return audioCtx;
+      }
+      const AudioCtxCtor = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtxCtor) {
+        return null;
+      }
+      try {
+        audioCtx = new AudioCtxCtor();
+      } catch (err) {
+        return null;
+      }
+      return audioCtx;
+    }
+
+    /**
+     * Desbloquea el contexto de audio tras el primer gesto del usuario (política de navegadores).
+     */
+    function unlock() {
+      const ctx = getContext();
+      if (!ctx) {
+        return;
+      }
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        ctx.resume().catch(function () {
+          // Ignorar si aún requiere otro gesto
+        });
+      }
+    }
+
+    /**
+     * Reproduce una nota suave con envolvente sin clics.
+     */
+    function scheduleNote(ctx, freq, startOffsetSec, durationSec, waveType, peakGain) {
+      const now = ctx.currentTime;
+      const start = now + startOffsetSec;
+      const end = start + durationSec;
+
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = waveType || 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(peakGain, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, end);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start(start);
+      osc.stop(end + 0.02);
+    }
+
+    function withActiveContext(fn) {
+      if (isMuted) {
+        return;
+      }
+      const ctx = getContext();
+      if (!ctx) {
+        return;
+      }
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        ctx.resume()
+          .then(function () {
+            fn(ctx);
+          })
+          .catch(function () {
+            // Silencioso si el navegador bloqueó el audio antes de la primera interacción
+          });
+      } else {
+        fn(ctx);
+      }
+    }
+
+    /**
+     * Sonido de cambio de turno: doble tono limpio y ligero (C5 -> E5).
+     */
+    function playTurnChange() {
+      withActiveContext(function (ctx) {
+        scheduleNote(ctx, 523.25, 0.0, 0.09, 'triangle', 0.13);  // C5
+        scheduleNote(ctx, 659.25, 0.075, 0.11, 'triangle', 0.14); // E5
+      });
+    }
+
+    /**
+     * Sonido de conquista de cara: arpegio brillante de 3 notas (C5 -> E5 -> G5).
+     */
+    function playFaceConquered() {
+      withActiveContext(function (ctx) {
+        scheduleNote(ctx, 523.25, 0.0, 0.14, 'triangle', 0.16);   // C5
+        scheduleNote(ctx, 659.25, 0.09, 0.15, 'triangle', 0.17);  // E5
+        scheduleNote(ctx, 783.99, 0.18, 0.24, 'triangle', 0.19);  // G5
+        scheduleNote(ctx, 783.99, 0.18, 0.26, 'sine', 0.09);      // Armónico suave
+      });
+    }
+
+    /**
+     * Sonido de conquista del juego: fanfarria ascendente con acorde mayor final (C5-E5-G5-C6).
+     */
+    function playGameConquered() {
+      withActiveContext(function (ctx) {
+        scheduleNote(ctx, 523.25, 0.0, 0.13, 'triangle', 0.16);   // C5
+        scheduleNote(ctx, 659.25, 0.10, 0.13, 'triangle', 0.17);  // E5
+        scheduleNote(ctx, 783.99, 0.20, 0.14, 'triangle', 0.18);  // G5
+        // Acorde triunfal final
+        scheduleNote(ctx, 523.25, 0.32, 0.52, 'sine', 0.12);      // C5
+        scheduleNote(ctx, 659.25, 0.32, 0.52, 'sine', 0.11);      // E5
+        scheduleNote(ctx, 783.99, 0.32, 0.52, 'triangle', 0.13);  // G5
+        scheduleNote(ctx, 1046.5, 0.32, 0.58, 'triangle', 0.19);  // C6
+      });
+    }
+
+    /**
+     * Sonido de empate final: cadencia neutra suave (E5 -> D5 -> C5).
+     */
+    function playGameDraw() {
+      withActiveContext(function (ctx) {
+        scheduleNote(ctx, 659.25, 0.0, 0.16, 'sine', 0.13);       // E5
+        scheduleNote(ctx, 587.33, 0.14, 0.16, 'sine', 0.12);      // D5
+        scheduleNote(ctx, 523.25, 0.28, 0.30, 'sine', 0.13);      // C5
+      });
+    }
+
+    function setMuted(muted) {
+      isMuted = Boolean(muted);
+      saveMutedPreference(isMuted);
+      return isMuted;
+    }
+
+    function toggleMute() {
+      setMuted(!isMuted);
+      if (!isMuted) {
+        unlock();
+        playTurnChange();
+      }
+      return isMuted;
+    }
+
+    // Desbloquear Web Audio automáticamente en la primera interacción del usuario
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+
+    window.RubikSound = Object.freeze({
+      playTurnChange: playTurnChange,
+      playFaceConquered: playFaceConquered,
+      playGameConquered: playGameConquered,
+      playGameDraw: playGameDraw,
+      isMuted: function () {
+        return isMuted;
+      },
+      setMuted: setMuted,
+      toggleMute: toggleMute,
+      unlock: unlock
+    });
+  })();
+</script>

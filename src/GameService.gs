@@ -16,6 +16,15 @@
  */
 function apiCreateGame(playerAName, playerBName) {
   try {
+    if (typeof ConfigStore !== 'undefined' && ConfigStore.isUrlOnlyMode()) {
+      return {
+        ok: false,
+        errorCode: 'URL_ONLY_MODE',
+        error: 'Debes cargar el juego desde el enlace inicial.',
+        state: null
+      };
+    }
+
     const gameState = GameEngine.createGame(playerAName, playerBName);
     StateStore.save(gameState);
 
