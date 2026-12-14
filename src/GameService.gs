@@ -20,7 +20,7 @@ function apiCreateGame(playerAName, playerBName) {
       return {
         ok: false,
         errorCode: 'URL_ONLY_MODE',
-        error: 'El ingreso manual está deshabilitado. Debes acceder mediante los parámetros de la URL.',
+        error: 'Debes cargar el juego desde el enlace inicial.',
         state: null
       };
     }

@@ -271,9 +271,9 @@
       appState.sessionToken += 1;
       appState.game = null;
 
-      dom.modeBadge.textContent = 'Solo por URL';
+      dom.modeBadge.textContent = 'Tricky3D';
       showOnlyPanel(dom.urlOnlyPanel);
-      setUiState(UI_STATES.SETUP, 'Solo URL');
+      setUiState(UI_STATES.SETUP, 'Listo');
       setErrorBox(dom.urlOnlyError, errorMessage || '');
       dom.urlOnlyRetryBtn.classList.toggle('hidden', !allowRetry);
     }
@@ -1732,10 +1732,7 @@
       // Si SOLO_URL = 1, nunca mostrar formularios de ingreso manual en la interfaz
       if (isUrlOnlyMode) {
         const hasUrlEmail = Boolean(window.TRICKY3D_URL_PARAMS && window.TRICKY3D_URL_PARAMS.email);
-        showUrlOnlyGate(
-          mpErrorMsg || 'No se recibieron los parámetros requeridos (email y alias) en la URL.',
-          hasUrlEmail
-        );
+        showUrlOnlyGate(mpErrorMsg || '', hasUrlEmail);
         return;
       }
 
